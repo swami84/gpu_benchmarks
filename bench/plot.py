@@ -124,6 +124,59 @@ def per_gpu_bars(a: pd.DataFrame, gpus: list[int], metrics: list[tuple[str, str,
     plt.close(fig)
 
 
+def temp_states(run: Path, a: pd.DataFrame, gpus: list[int], title: str, out: Path):
+    """Per GPU x temperature sensor: system idle (dotted line), loaded idle, prefill peak, decode peak per layout.
+    Load peaks are the max over all depths with spec off."""
+    idle = pd.read_csv(run / "idle.csv") if (run / "idle.csv").exists() else None
+    lay = pd.read_csv(run / "layouts.csv") if (run / "layouts.csv").exists() else None
+    d = a[a.spec == "off"]
+    layouts = ordered_layouts(d)
+    sensors = [("temp_core_c", "Core"), ("temp_hotspot_c", "Hotspot"), ("temp_vram_c", "VRAM junction")]
+    states = [("li", "Loaded idle", SERIES[0]), ("pf", "Prefill peak", SERIES[1]), ("dc", "Decode peak", SERIES[2])]
+    fig, axes = plt.subplots(len(gpus), 3, figsize=(15, 3.9 * len(gpus)), squeeze=False)
+    w = 0.26
+    for ri, g in enumerate(gpus):
+        used = [l for l in layouts if not d[(d.layout == l)].filter(like=f"dc_gpu{g}_").dropna(axis=1, how="all").empty]
+        for ci, (sensor, sname) in enumerate(sensors):
+            ax = axes[ri][ci]
+            for si, (st, sl, color) in enumerate(states):
+                xs, ys = [], []
+                for li, l in enumerate(used):
+                    if st == "li":
+                        col = f"li_gpu{g}_{sensor}_mean"
+                        rows = lay[(lay.layout == l) & (lay.spec == "off")] if lay is not None else None
+                        v = rows[col].iloc[0] if rows is not None and col in rows and not rows.empty else None
+                    else:
+                        col = f"{st}_gpu{g}_{sensor[:-2]}_peak_c"  # temp_core_c -> pf_gpu0_temp_core_peak_c
+                        v = d[d.layout == l][col].max() if col in d else None
+                    if v is not None and pd.notna(v):
+                        xs.append(li + (si - 1) * w)
+                        ys.append(float(v))
+                bars = ax.bar(xs, ys, width=w - 0.03, color=color, label=sl, edgecolor=SURFACE, linewidth=1.5)
+                for b, y in zip(bars, ys):
+                    ax.text(b.get_x() + b.get_width() / 2, y, f"{y:.0f}", ha="center", va="bottom", fontsize=7.5,
+                            color=INK2)
+            if idle is not None:
+                row = idle[idle.gpu == g]
+                col = f"{sensor}_mean"
+                if not row.empty and col in row and pd.notna(row[col].iloc[0]):
+                    y = float(row[col].iloc[0])
+                    ax.axhline(y, color=INK2, linewidth=1.2, linestyle=":", label="System idle")
+                    ax.text(len(used) - 0.5, y, f"idle {y:.0f}", ha="right", va="bottom", fontsize=8, color=INK2)
+            ax.set_xticks(range(len(used)), used, rotation=15, ha="right")
+            ax.set_ylabel("°C")
+            ax.set_ylim(0, 100)
+            ax.set_title(f"GPU{g} · {sname}", loc="left")
+            ax.grid(axis="x", visible=False)
+    handles, labels = axes[0][0].get_legend_handles_labels()
+    axes[0][-1].legend(handles, labels, loc="upper left", bbox_to_anchor=(1.01, 1))
+    fig.suptitle(f"{title} — temperatures: idle vs load (spec off, load = max over depths)", x=0.01, ha="left",
+                 fontsize=13, fontweight="bold")
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.savefig(out, dpi=140)
+    plt.close(fig)
+
+
 def host_bars(a: pd.DataFrame, title: str, out: Path):
     depth = a.depth_target.max()
     d = a[(a.depth_target == depth) & (a.spec == "off")]
@@ -174,45 +227,158 @@ def pcie_plot(pcie_csv: Path, title: str, out: Path):
     plt.close(fig)
 
 
+TEMP_COLS = [("temp_core_c", "core", SERIES[0]), ("temp_hotspot_c", "hotspot", SERIES[1]),
+             ("temp_vram_c", "VRAM junction", SERIES[2])]
+# Phase bands (light tints, drawn behind the lines)
+PHASE_BANDS = [("system idle", "#e6e6e6"), ("loaded idle", "#d2f1e9"), ("prefill", "#cce3fd"), ("decode", "#ffe4cc")]
+PHASE_NOTE = "Bands: grey = system idle (no engine) · green = loaded idle (model in VRAM, no requests) · blue = prefill · orange = decode"
+
+
+def phase_kind(phase: str, segment: str) -> str:
+    p = phase or ""
+    if segment == "idle" and p == "idle":
+        return "system idle"
+    if p.endswith("|loaded_idle"):
+        return "loaded idle"
+    if p.endswith("|prefill"):
+        return "prefill"
+    if p.endswith("|decode"):
+        return "decode"
+    return ""
+
+
+def shade_phases(axes, h: pd.DataFrame, x: str):
+    kinds = h["kind"]
+    for kind, color in PHASE_BANDS:
+        mask = kinds == kind
+        starts = h[x][mask & ~mask.shift(fill_value=False)]
+        ends = h[x][mask & ~mask.shift(-1, fill_value=False)]
+        for s0, s1 in zip(starts, ends):
+            for ax in axes:
+                ax.axvspan(s0, s1, color=color, alpha=0.7, linewidth=0, zorder=0)
+
+
 def timeseries(tel_csv: Path, title: str, out: Path):
+    """One layout: temps, power, utilisation, VRAM, CPU over time with phase bands."""
     t = pd.read_csv(tel_csv)
     if t.empty:
         return
     t["s"] = t.t - t.t.min()
+    t["kind"] = [phase_kind(p, "layout") for p in t.phase.fillna("")]
     gpus = sorted(t.gpu.unique())
-    fig, axes = plt.subplots(4, 1, figsize=(13, 11), sharex=True)
-    temp_cols = [("temp_core_c", "core", SERIES[0]), ("temp_hotspot_c", "hotspot", SERIES[1]),
-                 ("temp_vram_c", "VRAM junction", SERIES[2])]
+    fig, axes = plt.subplots(5, 1, figsize=(13, 13), sharex=True)
     gstyle = ["-", "--", ":", "-."]
     for gi, g in enumerate(gpus):
         d = t[t.gpu == g]
-        for col, lab, c in temp_cols:
+        for col, lab, c in TEMP_COLS:
             axes[0].plot(d.s, d[col], color=c, linestyle=gstyle[gi], linewidth=1.4, label=f"GPU{g} {lab}")
         axes[1].plot(d.s, d.power_w, color=SERIES[gi], linewidth=1.4, label=f"GPU{g}")
-        axes[2].plot(d.s, d.vram_used_mib / 1024, color=SERIES[gi], linewidth=1.4, label=f"GPU{g}")
-    h = t[t.gpu == gpus[0]]
-    axes[3].plot(h.s, h.engine_cpu_pct / 100, color=SERIES[0], linewidth=1.4, label="engine (cores busy)")
-    axes[3].plot(h.s, h.cpu_pct / 100 * (os.cpu_count() or 1), color=SERIES[1], linewidth=1.4,
-                 label="whole system (cores busy)")
-    # phase shading: prefill vs decode
-    phase = h.phase.fillna("")
-    for kind, color in (("prefill", "#cce3fd"), ("decode", "#ffe4cc")):
-        mask = phase.str.endswith("|" + kind)
-        starts = h.s[mask & ~mask.shift(fill_value=False)]
-        ends = h.s[mask & ~mask.shift(-1, fill_value=False)]
-        for s0, s1 in zip(starts, ends):
-            for ax in axes:
-                ax.axvspan(s0, s1, color=color, alpha=0.5, linewidth=0)
+        axes[2].plot(d.s, d.util_gpu_pct, color=SERIES[gi], linewidth=1.4, label=f"GPU{g}")
+        axes[3].plot(d.s, d.vram_used_mib / 1024, color=SERIES[gi], linewidth=1.4, label=f"GPU{g}")
+    h = t[t.gpu == gpus[0]].reset_index(drop=True)
+    axes[4].plot(h.s, h.engine_cpu_pct / 100, color=SERIES[0], linewidth=1.4, label="engine")
+    axes[4].plot(h.s, h.cpu_pct / 100 * (os.cpu_count() or 1), color=SERIES[1], linewidth=1.4, label="whole system")
+    shade_phases(axes, h, "s")
     axes[0].set_ylabel("°C"); axes[0].set_title("Temperatures", loc="left")
     axes[1].set_ylabel("W"); axes[1].set_title("Board power", loc="left")
-    axes[2].set_ylabel("GiB"); axes[2].set_title("VRAM used", loc="left")
-    axes[3].set_ylabel("cores"); axes[3].set_title("Engine CPU use (100% = one core)", loc="left")
-    axes[3].set_xlabel("seconds since server start   (blue band = prefill, orange band = decode)")
+    axes[2].set_ylabel("%"); axes[2].set_ylim(0, 105); axes[2].set_title("GPU utilisation", loc="left")
+    axes[3].set_ylabel("GiB"); axes[3].set_title("VRAM used", loc="left")
+    axes[4].set_ylabel("cores busy"); axes[4].set_title("CPU use", loc="left")
+    axes[4].set_xlabel("seconds since server start")
     for ax in axes:
         ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=8)
     fig.suptitle(title, x=0.01, ha="left", fontsize=13, fontweight="bold")
-    fig.tight_layout(rect=(0, 0, 1, 0.97))
+    fig.text(0.01, 0.005, PHASE_NOTE, color=INK2, fontsize=8)
+    fig.tight_layout(rect=(0, 0.02, 1, 0.97))
     fig.savefig(out, dpi=120)
+    plt.close(fig)
+
+
+def run_timeline(run: Path) -> pd.DataFrame | None:
+    """Every telemetry file of a run (system idle + each layout) on one clock, in time order."""
+    frames = []
+    for f in sorted(run.glob("telemetry_*.csv")) + ([run / "idle_telemetry.csv"] if (run / "idle_telemetry.csv").exists() else []):
+        t = pd.read_csv(f)
+        if t.empty:
+            continue
+        seg = "idle" if f.name == "idle_telemetry.csv" else f.stem.replace("telemetry_", "")
+        t["segment"] = seg
+        t["kind"] = [phase_kind(p, seg) for p in t.phase.fillna("")]
+        if seg != "idle" and not t.kind.isin(["prefill", "decode", "loaded idle"]).any():
+            continue  # layout that failed to start
+        frames.append(t)
+    if not frames:
+        return None
+    t = pd.concat(frames, ignore_index=True).sort_values(["t", "gpu"]).reset_index(drop=True)
+    t["min"] = (t.t - t.t.min()) / 60
+    # a NaN row per GPU between segments so lines break across gaps (server restarts, cool-down before idle)
+    gaps = []
+    for g, d in t.groupby("gpu"):
+        brk = d[d.segment != d.segment.shift()].iloc[1:]
+        for _, r in brk.iterrows():
+            gaps.append({"gpu": g, "t": r.t - 1e-3, "min": r["min"] - 1e-5, "segment": r.segment, "kind": ""})
+    if gaps:
+        t = pd.concat([t, pd.DataFrame(gaps)], ignore_index=True).sort_values(["t", "gpu"]).reset_index(drop=True)
+    return t
+
+
+def label_segments(ax, h: pd.DataFrame):
+    """Layout name at the top of each segment, with a thin divider."""
+    ymax = ax.get_ylim()[1]
+    for seg, d in h.groupby("segment", sort=False):
+        x0, x1 = d["min"].min(), d["min"].max()
+        ax.axvline(x0, color=INK2, linewidth=0.6, alpha=0.6, zorder=1)
+        name = "system idle" if seg == "idle" else seg.replace("_spec-", "\nspec ")
+        ax.text((x0 + x1) / 2, ymax, name, ha="center", va="bottom", fontsize=7, color=INK2)
+
+
+def run_timeseries(run: Path, title: str, plots: Path):
+    t = run_timeline(run)
+    if t is None:
+        return
+    gpus = sorted(t.gpu.unique())
+    host = t[t.gpu == gpus[0]].reset_index(drop=True)
+    width = 16
+
+    # temperatures: one panel per GPU, a line per sensor
+    fig, axes = plt.subplots(len(gpus), 1, figsize=(width, 3.6 * len(gpus) + 0.8), sharex=True, squeeze=False)
+    axes = axes[:, 0]
+    for ax, g in zip(axes, gpus):
+        d = t[t.gpu == g]
+        for col, lab, c in TEMP_COLS:
+            ax.plot(d["min"], d[col], color=c, linewidth=1.0, label=lab)
+        ax.set_ylabel("°C")
+        ax.set_ylim(0, max(100, float(d[[c for c, _, _ in TEMP_COLS]].max().max()) + 5))
+        ax.set_title(f"GPU{g} temperatures", loc="left", pad=22)
+        ax.legend(loc="upper left", bbox_to_anchor=(1.005, 1), fontsize=8)
+    shade_phases(axes, host, "min")
+    for ax in axes:
+        label_segments(ax, host)
+    axes[-1].set_xlabel("minutes since run start")
+    fig.suptitle(f"{title} — temperatures, idle and under load", x=0.01, ha="left", fontsize=13, fontweight="bold")
+    fig.text(0.01, 0.005, PHASE_NOTE, color=INK2, fontsize=8)
+    fig.tight_layout(rect=(0, 0.02, 1, 0.97))
+    fig.savefig(plots / "ts_temps_run.png", dpi=120)
+    plt.close(fig)
+
+    # power and utilisation: one panel each, a line per GPU
+    fig, axes = plt.subplots(2, 1, figsize=(width, 8), sharex=True)
+    for gi, g in enumerate(gpus):
+        d = t[t.gpu == g]
+        axes[0].plot(d["min"], d.power_w, color=SERIES[gi], linewidth=1.0, label=f"GPU{g}")
+        axes[1].plot(d["min"], d.util_gpu_pct, color=SERIES[gi], linewidth=1.0, label=f"GPU{g}")
+    axes[0].set_ylabel("W"); axes[0].set_title("Board power", loc="left", pad=22)
+    axes[1].set_ylabel("%"); axes[1].set_ylim(0, 105); axes[1].set_title("GPU utilisation", loc="left", pad=22)
+    shade_phases(axes, host, "min")
+    for ax in axes:
+        label_segments(ax, host)
+        ax.legend(loc="upper left", bbox_to_anchor=(1.005, 1), fontsize=8)
+    axes[-1].set_xlabel("minutes since run start")
+    fig.suptitle(f"{title} — power and utilisation, idle and under load", x=0.01, ha="left", fontsize=13,
+                 fontweight="bold")
+    fig.text(0.01, 0.005, PHASE_NOTE, color=INK2, fontsize=8)
+    fig.tight_layout(rect=(0, 0.02, 1, 0.97))
+    fig.savefig(plots / "ts_power_util_run.png", dpi=120)
     plt.close(fig)
 
 
@@ -241,6 +407,8 @@ def plot_run(run: Path) -> pd.DataFrame | None:
                            ("dc_gpu{g}_util_mean_pct", "GPU utilisation", "%"),
                            ("dc_gpu{g}_pcie_rx_mean_mbps", "PCIe RX (host→GPU)", "MB/s")], title, plots / "power_util_pcie.png")
     host_bars(a, title, plots / "host.png")
+    temp_states(run, a, gpus, sysinfo["combo"], plots / "temps_idle_vs_load.png")
+    run_timeseries(run, sysinfo["combo"], plots)
     if (run / "pcie.csv").exists():
         pcie_plot(run / "pcie.csv", sysinfo["combo"], plots / "pcie.png")
     for tel in sorted(run.glob("telemetry_*.csv")):

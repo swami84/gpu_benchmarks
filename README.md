@@ -7,7 +7,9 @@ Benchmarks whatever NVIDIA GPUs are installed with one fixed model, so GPU combi
   No BF16 Basalt pack exists; MXFP8 is the closest to BF16. Experts that do not fit in VRAM run from system RAM.
 - **Sweep:** context depths 4K / 16K / 64K / 128K, 256 forced decode tokens, 3 repetitions, int8 KV cache,
   speculative decoding off (`--spec 0`) and on (pack drafter). Every request has a unique prefix, so nothing comes from the prompt cache.
-- **Layouts:** each card alone, then `peer`, `split` and `tensor` modes across two cards.
+- **Layouts:** each card alone, then `peer` mode across two cards (Basalt runs MXFP8 packs on two GPUs only in `peer` mode).
+- **Thermal states:** system idle (no engine, sampled after temps settle), loaded idle (model in VRAM, no requests),
+  and load (prefill / decode phase peaks).
 - **Telemetry (500 ms):** VRAM, power, clocks, utilisation, PCIe link + throughput, throttle reasons (NVML);
   core / hotspot / VRAM-junction temperatures ([gputemps](https://github.com/ThomasBaruzier/gddr6-core-junction-vram-temps));
   system and engine CPU and RAM (psutil).
@@ -23,6 +25,8 @@ results/
   compare_throughput.png         # best layout per combo
   <combo>/<stamp>/
     system.json                  # GPUs, VRAM, driver, VBIOS, PCIe max link, CPU, RAM, engine version
+    idle.csv                     # system idle per GPU (no engine, after temps settle): temps, power, fan, clocks
+    layouts.csv                  # per layout: load time, weight placement, loaded-idle temps/power (model in VRAM, no requests)
     pcie.csv                     # PCIe bandwidth test
     sweep.csv                    # one row per request: timings + prefill/decode-phase telemetry peaks/means
     sweep_summary.csv            # mean ± SD over repetitions
@@ -67,11 +71,9 @@ python bench/sweep.py              # detects the GPUs, runs PCIe test + full swe
 python bench/plot.py --all         # plots for every run, results/summary.csv, results/compare_throughput.png
 ```
 
-Useful options: `--layouts gpu0,2gpu-peer`, `--spec off`, `--depths 4096,16384`, `--reps 1`, `--skip-pcie`, `--tag note`.
-
-After changing cards, power-cycle fully (PSU off) rather than warm-rebooting: a warm reboot once left one card undetected.
+Useful options: `--layouts gpu0,2gpu-peer`, `--spec off`, `--depths 4096,16384`, `--reps 1`, `--skip-pcie`,
+`--idle-seconds 60`, `--loaded-idle-seconds 30`, `--tag note`.
 
 ## Notes
 
-- The GPU that drives the desktop has less free VRAM (Xorg etc.), so Basalt places fewer experts on it. `system.json` records each GPU's idle VRAM use and whether a display is active.
 - Prefill / decode figures are the engine's request-level timings (`prompt_per_second`, `predicted_per_second`), streamed via `/v1/chat/completions` with EOS banned so every request decodes exactly 256 tokens.

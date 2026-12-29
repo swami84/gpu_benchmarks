@@ -1,6 +1,6 @@
 """Prefill / decode sweep over context depths for every GPU layout of the installed cards.
 
-For each layout (each card alone, then peer / split / tensor across two cards) and each speculation setting
+For each layout (each card alone, then peer mode across two cards) and each speculation setting
 (--spec 0 and the pack's default drafter), it starts `basalt serve`, warms up, then sends streamed chat
 requests of N prompt tokens with 256 forced output tokens (EOS banned), 3 repetitions per depth, each with a
 unique prefix so nothing comes from the prompt cache. Telemetry runs throughout; per-request rows carry the
@@ -29,6 +29,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import BASALT_BIN, BASALT_DIR, MODEL, RESULTS, ROOT, basalt_env, combo_id, system_info, write_json  # noqa: E402
 from telemetry import Telemetry, summarize  # noqa: E402
+from idle import measure_idle, stats as idle_stats  # noqa: E402
 
 DEPTHS = [4096, 16384, 65536, 131072]
 DECODE_TOKENS = 256
@@ -44,7 +45,8 @@ LOADED_RE = re.compile(r"loaded\s+([\d.]+)GiB\s+([\d.]+)s\s+(.*)$")
 def layouts(n_gpus: int) -> list[dict]:
     out = [{"name": f"gpu{i}", "gpu": str(i), "mode": None} for i in range(n_gpus)]
     if n_gpus >= 2:
-        for mode in ("peer", "split", "tensor"):
+        # MXFP8 packs run multi-GPU only in peer mode: split refuses MXFP8 experts, tensor needs an NVFP4 pack
+        for mode in ("peer",):
             out.append({"name": f"2gpu-{mode}", "gpu": "0,1", "mode": mode})
     return out
 
@@ -168,7 +170,8 @@ def stream_chat(prompt: str, max_tokens: int, eos_ids: list[int], tel: Telemetry
             "tel_prefill": tel.slice(m_pre, m_dec or m_end), "tel_decode": tel.slice(m_dec, m_end) if m_dec else []}
 
 
-def run_layout(layout, spec, run_dir, text, tel, gpu_ids, writer, sysinfo, depths, reps):
+def run_layout(layout, spec, run_dir, text, tel, gpu_ids, writer, sysinfo, depths, reps, layout_writer,
+               loaded_idle_s):
     tag = f"{layout['name']}_spec-{spec}"
     srv = Server(layout, spec, run_dir / "logs" / f"serve_{tag}.log")
     tel.phase = f"{tag}|load"
@@ -176,9 +179,31 @@ def run_layout(layout, spec, run_dir, text, tel, gpu_ids, writer, sysinfo, depth
     tel.set_engine_root(srv.proc.pid)
     print(f"[{tag}] loaded in {info['load_s']}s  {info.get('placement', '')}", flush=True)
     try:
+        used = [int(g) for g in layout["gpu"].split(",")]
+        # loaded idle: weights in VRAM, server up, no requests
+        lrow = {"combo": sysinfo["combo"], "layout": layout["name"], "gpus": layout["gpu"],
+                "gpu_mode": layout["mode"] or "single", "spec": spec, "load_s": info["load_s"],
+                "weights_gib": info.get("weights_gib"), "placement": info.get("placement"),
+                "loaded_idle_s": loaded_idle_s}
+        if loaded_idle_s > 0:
+            tel.phase = f"{tag}|loaded_idle"
+            m = tel.mark()
+            time.sleep(loaded_idle_s)
+            li = tel.slice(m)
+            tel.phase = "idle"
+            for g in used:
+                lrow.update(idle_stats(li, g, f"li_gpu{g}_"))
+            host = [x for x in li if x["gpu"] == used[0]]
+            if host:
+                lrow["li_engine_cpu_mean_pct"] = round(sum(x["engine_cpu_pct"] for x in host) / len(host), 1)
+                lrow["li_engine_rss_gib"] = max(x["engine_rss_gib"] for x in host)
+            print(f"[{tag}] loaded idle: " + "  ".join(
+                f"GPU{g} core {lrow.get(f'li_gpu{g}_temp_core_c_mean')} / hotspot {lrow.get(f'li_gpu{g}_temp_hotspot_c_mean')}"
+                f" / VRAM {lrow.get(f'li_gpu{g}_temp_vram_c_mean')} C, {lrow.get(f'li_gpu{g}_power_w_mean')} W"
+                for g in used), flush=True)
+        layout_writer(lrow)
         pr = Prompter(text)
         stream_chat(pr.make(1024), 64, pr.eos, tel, f"{tag}|warmup")
-        used = [int(g) for g in layout["gpu"].split(",")]
         for depth in depths:
             for rep in range(1, reps + 1):
                 res = stream_chat(pr.make(depth), DECODE_TOKENS, pr.eos, tel, f"{tag}|{depth}|{rep}")
@@ -216,6 +241,8 @@ def main():
     ap.add_argument("--depths", default=",".join(map(str, DEPTHS)))
     ap.add_argument("--reps", type=int, default=REPS)
     ap.add_argument("--skip-pcie", action="store_true")
+    ap.add_argument("--idle-seconds", type=float, default=60, help="system idle sample at start (0 = skip)")
+    ap.add_argument("--loaded-idle-seconds", type=float, default=30, help="idle sample with the model loaded, per layout")
     ap.add_argument("--tag", default="", help="suffix for the run folder")
     args = ap.parse_args()
     os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
@@ -233,6 +260,9 @@ def main():
                         "decode_tokens": DECODE_TOKENS, "reps": args.reps, "kv": "int8", "max_context": MAX_CONTEXT}
     write_json(run_dir / "system.json", sysinfo)
     print(f"combo {sysinfo['combo']}  ->  {run_dir}", flush=True)
+
+    if args.idle_seconds > 0:
+        measure_idle(run_dir, args.idle_seconds)
 
     if not args.skip_pcie:
         subprocess.run([sys.executable, str(Path(__file__).parent / "pcie_test.py"), "--out", str(run_dir / "pcie.csv")],
@@ -256,12 +286,23 @@ def main():
             w.writeheader()
             w.writerows(rows_buf)
 
+    layout_rows: list[dict] = []
+
+    def layout_writer(row):
+        layout_rows.append(row)
+        keys = list(dict.fromkeys(k for r in layout_rows for k in r))
+        with (run_dir / "layouts.csv").open("w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=keys)
+            w.writeheader()
+            w.writerows(layout_rows)
+
     gpu_ids = [g["index"] for g in sysinfo["gpus"]]
     for layout in all_layouts:
         for spec in args.spec.split(","):
             tel = Telemetry(run_dir / f"telemetry_{layout['name']}_spec-{spec}.csv").start()
             try:
-                run_layout(layout, spec, run_dir, text, tel, gpu_ids, writer, sysinfo, depths, args.reps)
+                run_layout(layout, spec, run_dir, text, tel, gpu_ids, writer, sysinfo, depths, args.reps,
+                           layout_writer, args.loaded_idle_seconds)
             except Exception as e:  # keep going with the next layout
                 print(f"[{layout['name']}_spec-{spec}] FAILED: {e}", flush=True)
                 with (run_dir / "failures.txt").open("a") as f:

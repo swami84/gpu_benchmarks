@@ -32,7 +32,6 @@ results/
     sweep_summary.csv            # mean ± SD over repetitions
     telemetry_<layout>_spec-<x>.csv
     plots/                       # throughput, VRAM, temps, power/util/PCIe, host CPU/RAM, PCIe, time series
-    logs/                        # server logs (placement, per-request expert-cache stats)
 ```
 
 ## Setup (Ubuntu 24.04, NVIDIA driver ≥ 580)

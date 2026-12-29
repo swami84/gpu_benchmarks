@@ -1,0 +1,9 @@
+# model weights (download with the command in README)
+models/
+# upstream sources, cloned/built per README
+third_party/
+# local run logs
+logs/
+__pycache__/
+*.pyc
+.venv/

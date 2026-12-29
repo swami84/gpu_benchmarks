@@ -1,0 +1,275 @@
+"""Prefill / decode sweep over context depths for every GPU layout of the installed cards.
+
+For each layout (each card alone, then peer / split / tensor across two cards) and each speculation setting
+(--spec 0 and the pack's default drafter), it starts `basalt serve`, warms up, then sends streamed chat
+requests of N prompt tokens with 256 forced output tokens (EOS banned), 3 repetitions per depth, each with a
+unique prefix so nothing comes from the prompt cache. Telemetry runs throughout; per-request rows carry the
+engine timings and the peak / mean telemetry of the prefill and decode phases.
+
+Outputs under results/<combo>/<run-stamp>/: system.json, pcie.csv, sweep.csv, telemetry_<layout>.csv, logs/.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import json
+import os
+import random
+import re
+import signal
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import BASALT_BIN, BASALT_DIR, MODEL, RESULTS, ROOT, basalt_env, combo_id, system_info, write_json  # noqa: E402
+from telemetry import Telemetry, summarize  # noqa: E402
+
+DEPTHS = [4096, 16384, 65536, 131072]
+DECODE_TOKENS = 256
+REPS = 3
+PORT = 8080
+MAX_CONTEXT = 135000
+URL = f"http://127.0.0.1:{PORT}"
+EOS_TEXT = "<|im_end|><|endoftext|>"
+DONE_RE = re.compile(r"done\s+pp=(\d+)/(\d+)c.*?(?:hit=([\d.]+)%)?\s*(?:pcie=([\d.]+)%)?\s*$")
+LOADED_RE = re.compile(r"loaded\s+([\d.]+)GiB\s+([\d.]+)s\s+(.*)$")
+
+
+def layouts(n_gpus: int) -> list[dict]:
+    out = [{"name": f"gpu{i}", "gpu": str(i), "mode": None} for i in range(n_gpus)]
+    if n_gpus >= 2:
+        for mode in ("peer", "split", "tensor"):
+            out.append({"name": f"2gpu-{mode}", "gpu": "0,1", "mode": mode})
+    return out
+
+
+def corpus_text() -> str:
+    """Natural English text for prompts: Basalt + CUTLASS docs, repeated if short."""
+    files = sorted((BASALT_DIR / "docs").rglob("*.md")) + sorted((ROOT / "third_party" / "cutlass").rglob("*.md"))
+    text = "\n\n".join(f.read_text(errors="ignore") for f in files)
+    while len(text) < 2_000_000:
+        text += "\n\n" + text
+    return text
+
+
+class Server:
+    def __init__(self, layout: dict, spec: str, log_path: Path):
+        self.layout, self.spec, self.log_path = layout, spec, log_path
+        self.proc = None
+
+    def start(self, timeout_s=900) -> dict:
+        cmd = [str(BASALT_BIN / "basalt"), "serve", "--model", str(MODEL), "--gpu", self.layout["gpu"],
+               "--max-context", str(MAX_CONTEXT), "--kv", "int8", "--port", str(PORT)]
+        if self.layout["mode"]:
+            cmd += ["--gpu-mode", self.layout["mode"]]
+        if self.spec == "off":
+            cmd += ["--spec", "0"]
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.log = self.log_path.open("w")
+        self.log.write("# " + " ".join(cmd) + "\n")
+        self.log.flush()
+        self.cmd = cmd
+        self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, env=basalt_env(),
+                                     cwd=str(ROOT), start_new_session=True)
+        t0 = time.time()
+        while time.time() - t0 < timeout_s:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"server exited ({self.proc.returncode}); see {self.log_path}")
+            try:
+                h = requests.get(URL + "/health", timeout=2).json()
+                if h.get("loaded"):
+                    return {"load_s": round(time.time() - t0, 1), **self.placement()}
+            except (requests.RequestException, ValueError):
+                pass
+            time.sleep(3)
+        raise TimeoutError("server did not load")
+
+    def placement(self) -> dict:
+        for line in self.log_path.read_text(errors="ignore").splitlines():
+            m = LOADED_RE.search(line)
+            if m:
+                return {"weights_gib": float(m.group(1)), "placement": m.group(3).strip()}
+        return {}
+
+    def last_done(self) -> dict:
+        lines = [l for l in self.log_path.read_text(errors="ignore").splitlines() if " done " in l and "pp=" in l]
+        if not lines:
+            return {}
+        line = lines[-1]
+        hit = re.search(r"hit=([\d.]+)%", line)
+        pcie = re.search(r"pcie=([\d.]+)%", line)
+        return {"expert_hit_pct": float(hit.group(1)) if hit else None,
+                "experts_over_pcie_pct": float(pcie.group(1)) if pcie else None}
+
+    def stop(self):
+        if self.proc and self.proc.poll() is None:
+            os.killpg(self.proc.pid, signal.SIGTERM)
+            try:
+                self.proc.wait(60)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+                self.proc.wait()
+        self.log.close()
+        time.sleep(5)  # let VRAM free and clocks settle
+
+
+class Prompter:
+    def __init__(self, text: str):
+        self.ids = requests.post(URL + "/tokenize", json={"content": text}, timeout=600).json()["tokens"]
+        self.eos = requests.post(URL + "/tokenize", json={"content": EOS_TEXT}, timeout=30).json()["tokens"]
+        self.rng = random.Random(1)
+
+    def make(self, n_tokens: int) -> str:
+        nonce = f"[benchmark request {uuid.uuid4().hex}]\n"
+        n = n_tokens - 66  # nonce + instruction + chat template overhead (measured)
+        start = self.rng.randrange(0, len(self.ids) - n)
+        body = requests.post(URL + "/detokenize", json={"tokens": self.ids[start:start + n]}, timeout=120).json()
+        body = body.get("content", body.get("text", ""))
+        return nonce + body + "\n\nContinue writing this document."
+
+
+def stream_chat(prompt: str, max_tokens: int, eos_ids: list[int], tel: Telemetry, phase: str) -> dict:
+    payload = {"messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0,
+               "stream": True, "chat_template_kwargs": {"enable_thinking": False},
+               "logit_bias": {str(t): -100 for t in eos_ids}}
+    tel.phase = phase + "|prefill"
+    m_pre = tel.mark()
+    t0 = time.perf_counter()
+    ttft = None
+    timings, usage = {}, {}
+    m_dec = None
+    with requests.post(URL + "/v1/chat/completions", json=payload, stream=True, timeout=3600) as r:
+        r.raise_for_status()
+        for raw in r.iter_lines():
+            if not raw or not raw.startswith(b"data: "):
+                continue
+            data = raw[6:]
+            if data == b"[DONE]":
+                break
+            obj = json.loads(data)
+            if ttft is None and obj.get("choices") and obj["choices"][0].get("delta", {}).get("content"):
+                ttft = time.perf_counter() - t0
+                tel.phase = phase + "|decode"
+                m_dec = tel.mark()
+            if obj.get("timings"):
+                timings = obj["timings"]
+            if obj.get("usage"):
+                usage = obj["usage"]
+    wall = time.perf_counter() - t0
+    m_end = tel.mark()
+    tel.phase = "idle"
+    return {"timings": timings, "usage": usage, "ttft_s": ttft, "wall_s": wall,
+            "tel_prefill": tel.slice(m_pre, m_dec or m_end), "tel_decode": tel.slice(m_dec, m_end) if m_dec else []}
+
+
+def run_layout(layout, spec, run_dir, text, tel, gpu_ids, writer, sysinfo, depths, reps):
+    tag = f"{layout['name']}_spec-{spec}"
+    srv = Server(layout, spec, run_dir / "logs" / f"serve_{tag}.log")
+    tel.phase = f"{tag}|load"
+    info = srv.start()
+    tel.set_engine_root(srv.proc.pid)
+    print(f"[{tag}] loaded in {info['load_s']}s  {info.get('placement', '')}", flush=True)
+    try:
+        pr = Prompter(text)
+        stream_chat(pr.make(1024), 64, pr.eos, tel, f"{tag}|warmup")
+        used = [int(g) for g in layout["gpu"].split(",")]
+        for depth in depths:
+            for rep in range(1, reps + 1):
+                res = stream_chat(pr.make(depth), DECODE_TOKENS, pr.eos, tel, f"{tag}|{depth}|{rep}")
+                t = res["timings"]
+                row = {
+                    "combo": sysinfo["combo"], "layout": layout["name"], "gpus": layout["gpu"],
+                    "gpu_mode": layout["mode"] or "single", "spec": spec, "depth_target": depth, "rep": rep,
+                    "prompt_tokens": t.get("prompt_n"), "cached_tokens": t.get("cache_n"),
+                    "prefill_ms": t.get("prompt_ms"), "prefill_tps": t.get("prompt_per_second"),
+                    "decode_tokens": t.get("predicted_n"), "decode_ms": t.get("predicted_ms"),
+                    "decode_tps": t.get("predicted_per_second"),
+                    "ttft_s": round(res["ttft_s"], 3) if res["ttft_s"] else None, "wall_s": round(res["wall_s"], 3),
+                    "draft_n": t.get("draft_n"), "draft_accepted": t.get("draft_n_accepted"),
+                    "draft_accept_pct": round(100 * t["draft_n_accepted"] / t["draft_n"], 1) if t.get("draft_n") else None,
+                    "tokens_per_window": round(t["decode_window_tokens"] / t["decode_windows"], 2)
+                    if t.get("decode_windows") else None,
+                    "load_s": info["load_s"], "weights_gib": info.get("weights_gib"), "placement": info.get("placement"),
+                    **srv.last_done(),
+                }
+                row.update(summarize(res["tel_prefill"], used, "pf_"))
+                row.update(summarize(res["tel_decode"], used, "dc_"))
+                writer(row)
+                print(f"[{tag}] depth={depth:>6} rep={rep}  pp={row['prompt_tokens']} "
+                      f"prefill={row['prefill_tps']} t/s  decode={row['decode_tps']} t/s "
+                      f"({row['decode_tokens']} tok)  cached={row['cached_tokens']}", flush=True)
+    finally:
+        tel.set_engine_root(None)
+        srv.stop()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--layouts", help="comma list of layout names (default: all for the installed cards)")
+    ap.add_argument("--spec", default="off,on", help="off,on | off | on")
+    ap.add_argument("--depths", default=",".join(map(str, DEPTHS)))
+    ap.add_argument("--reps", type=int, default=REPS)
+    ap.add_argument("--skip-pcie", action="store_true")
+    ap.add_argument("--tag", default="", help="suffix for the run folder")
+    args = ap.parse_args()
+    os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+
+    sysinfo = system_info()
+    sysinfo["combo"] = combo_id(sysinfo["gpus"])
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + (f"_{args.tag}" if args.tag else "")
+    run_dir = RESULTS / sysinfo["combo"] / stamp
+    all_layouts = layouts(len(sysinfo["gpus"]))
+    if args.layouts:
+        want = args.layouts.split(",")
+        all_layouts = [l for l in all_layouts if l["name"] in want]
+    depths = [int(x) for x in args.depths.split(",")]
+    sysinfo["sweep"] = {"layouts": [l["name"] for l in all_layouts], "spec": args.spec, "depths": depths,
+                        "decode_tokens": DECODE_TOKENS, "reps": args.reps, "kv": "int8", "max_context": MAX_CONTEXT}
+    write_json(run_dir / "system.json", sysinfo)
+    print(f"combo {sysinfo['combo']}  ->  {run_dir}", flush=True)
+
+    if not args.skip_pcie:
+        subprocess.run([sys.executable, str(Path(__file__).parent / "pcie_test.py"), "--out", str(run_dir / "pcie.csv")],
+                       check=True)
+
+    text = corpus_text()
+    sweep_csv = run_dir / "sweep.csv"
+    header_written = False
+    rows_buf: list[dict] = []
+
+    def writer(row):
+        nonlocal header_written
+        rows_buf.append(row)
+        keys = []
+        for r in rows_buf:
+            for k in r:
+                if k not in keys:
+                    keys.append(k)
+        with sweep_csv.open("w", newline="") as f:  # rewrite: column set can grow across layouts
+            w = csv.DictWriter(f, fieldnames=keys)
+            w.writeheader()
+            w.writerows(rows_buf)
+
+    gpu_ids = [g["index"] for g in sysinfo["gpus"]]
+    for layout in all_layouts:
+        for spec in args.spec.split(","):
+            tel = Telemetry(run_dir / f"telemetry_{layout['name']}_spec-{spec}.csv").start()
+            try:
+                run_layout(layout, spec, run_dir, text, tel, gpu_ids, writer, sysinfo, depths, args.reps)
+            except Exception as e:  # keep going with the next layout
+                print(f"[{layout['name']}_spec-{spec}] FAILED: {e}", flush=True)
+                with (run_dir / "failures.txt").open("a") as f:
+                    f.write(f"{layout['name']}_spec-{spec}: {e}\n")
+            finally:
+                tel.stop()
+    print(f"done -> {run_dir}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,77 @@
+# GPU LLM inference benchmarks
+
+Benchmarks whatever NVIDIA GPUs are installed with one fixed model, so GPU combinations can be compared over time.
+
+- **Engine:** [Basalt-Ampere](https://github.com/dunkman/Basalt-Ampere) `v0.12.0-ampere.1` (sm_86 build, CUTLASS projection on)
+- **Model:** Qwen4-35B-A3B, `MXFP8` pack ([jesdga/Qwen4-35B-A3B-Basalt](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt)).
+  No BF16 Basalt pack exists; MXFP8 is the closest to BF16. Experts that do not fit in VRAM run from system RAM.
+- **Sweep:** context depths 4K / 16K / 64K / 128K, 256 forced decode tokens, 3 repetitions, int8 KV cache,
+  speculative decoding off (`--spec 0`) and on (pack drafter). Every request has a unique prefix, so nothing comes from the prompt cache.
+- **Layouts:** each card alone, then `peer`, `split` and `tensor` modes across two cards.
+- **Telemetry (500 ms):** VRAM, power, clocks, utilisation, PCIe link + throughput, throttle reasons (NVML);
+  core / hotspot / VRAM-junction temperatures ([gputemps](https://github.com/ThomasBaruzier/gddr6-core-junction-vram-temps));
+  system and engine CPU and RAM (psutil).
+- **PCIe:** host↔GPU pinned / pageable / bidirectional bandwidth and GPU↔GPU copies, with the link gen/width sampled under load.
+
+## Results
+
+One folder per GPU combination, one sub-folder per run:
+
+```
+results/
+  summary.csv                    # mean per combo / layout / spec / depth (latest run per combo)
+  compare_throughput.png         # best layout per combo
+  <combo>/<stamp>/
+    system.json                  # GPUs, VRAM, driver, VBIOS, PCIe max link, CPU, RAM, engine version
+    pcie.csv                     # PCIe bandwidth test
+    sweep.csv                    # one row per request: timings + prefill/decode-phase telemetry peaks/means
+    sweep_summary.csv            # mean ± SD over repetitions
+    telemetry_<layout>_spec-<x>.csv
+    plots/                       # throughput, VRAM, temps, power/util/PCIe, host CPU/RAM, PCIe, time series
+    logs/                        # server logs (placement, per-request expert-cache stats)
+```
+
+## Setup (Ubuntu 24.04, NVIDIA driver ≥ 580)
+
+```sh
+# 1. Engine + temperature sensor sources
+mkdir -p third_party && cd third_party
+git clone https://github.com/dunkman/Basalt-Ampere.git basalt && git -C basalt checkout v0.12.0-ampere.1
+git clone --depth 1 --branch v4.9.1 https://github.com/NVIDIA/cutlass.git cutlass
+git clone https://github.com/ThomasBaruzier/gddr6-core-junction-vram-temps.git gddr6
+cd ..
+
+# 2. Root setup: CUDA 13.0 toolkit, gputemps + NOPASSWD sudoers entry, iomem=relaxed kernel param. Reboot after.
+sudo bash setup/root_setup.sh
+
+# 3. Build Basalt for Ampere
+cd third_party/basalt
+CUTLASS_PATH=$PWD/../cutlass CUDACXX=/usr/local/cuda-13.0/bin/nvcc \
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=86 -DBASALT_MODELS=all \
+  -DCUDAToolkit_ROOT=/usr/local/cuda-13.0
+PATH=/usr/local/cuda-13.0/bin:$PATH cmake --build build
+cd ../..
+
+# 4. Model (62 GB)
+uv tool run --from huggingface-hub hf download jesdga/Qwen4-35B-A3B-Basalt Qwen4-35B-A3B-MXFP8.basalt --local-dir models
+```
+
+`iomem=relaxed` and the sudoers entry give root-level device-memory reads to one binary; use them on a dedicated benchmark machine only.
+
+Python deps: `torch`, `pynvml`, `psutil`, `pandas`, `matplotlib`, `requests`.
+
+## Running
+
+```sh
+python bench/sweep.py              # detects the GPUs, runs PCIe test + full sweep -> results/<combo>/<stamp>/
+python bench/plot.py --all         # plots for every run, results/summary.csv, results/compare_throughput.png
+```
+
+Useful options: `--layouts gpu0,2gpu-peer`, `--spec off`, `--depths 4096,16384`, `--reps 1`, `--skip-pcie`, `--tag note`.
+
+After changing cards, power-cycle fully (PSU off) rather than warm-rebooting: a warm reboot once left one card undetected.
+
+## Notes
+
+- The GPU that drives the desktop has less free VRAM (Xorg etc.), so Basalt places fewer experts on it. `system.json` records each GPU's idle VRAM use and whether a display is active.
+- Prefill / decode figures are the engine's request-level timings (`prompt_per_second`, `predicted_per_second`), streamed via `/v1/chat/completions` with EOS banned so every request decodes exactly 256 tokens.

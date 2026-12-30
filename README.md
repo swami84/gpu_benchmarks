@@ -1,21 +1,19 @@
 # GPU LLM inference benchmarks
 
-Benchmarks whatever NVIDIA GPUs are installed with one fixed model, so GPU combinations can be compared over time.
+LLM inference and stress benchmarks for the installed NVIDIA GPUs, one fixed model, comparable across card swaps.
 
-- **Engine:** [Basalt-Ampere](https://github.com/dunkman/Basalt-Ampere) `v0.12.0-ampere.1` (sm_86 build, CUTLASS projection on)
-- **Model:** Qwen4-35B-A3B, `MXFP8` pack ([jesdga/Qwen4-35B-A3B-Basalt](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt)).
-  No BF16 Basalt pack exists; MXFP8 is the closest to BF16. Experts that do not fit in VRAM run from system RAM.
-- **Sweep:** context depths 4K / 16K / 64K / 128K, 256 forced decode tokens, 3 repetitions, int8 KV cache,
-  speculative decoding off (`--spec 0`) and on (pack drafter). Every request has a unique prefix, so nothing comes from the prompt cache.
-- **Layouts:** each card alone, then `peer` mode across two cards (Basalt runs MXFP8 packs on two GPUs only in `peer` mode).
-- **Thermal states:** system idle (no engine, sampled after temps settle), loaded idle (model in VRAM, no requests),
-  and load (prefill / decode phase peaks).
-- **Telemetry (500 ms):** VRAM, power, clocks, utilisation, PCIe link + throughput, throttle reasons (NVML);
-  core / hotspot / VRAM-junction temperatures ([gputemps](https://github.com/ThomasBaruzier/gddr6-core-junction-vram-temps));
-  system and engine CPU and RAM (psutil).
-- **PCIe:** host↔GPU pinned / pageable / bidirectional bandwidth and GPU↔GPU copies, with the link gen/width sampled under load.
-- **Stress test (FurMark-style):** [gpu-burn](https://github.com/wilicc/gpu-burn) FP32 burn, 5 min per card alone, then all cards at once.
-  Each burn starts after temps settle and ends with 2 min of cool-down. Steady state = last 60 s of each card's busy window (≥90 % utilisation).
+**System:** ASRock Rack ROMED8-2T · AMD EPYC 7C13 (64C / 128T) · 512 GB RAM · Ubuntu 24.04 (kernel 6.8) ·
+NVIDIA driver 580 (CUDA 13.0) · all cards on PCIe 4.0 x16 CPU lanes
+
+- **Engine / model:** [Basalt-Ampere](https://github.com/dunkman/Basalt-Ampere) `v0.12.0-ampere.1` (sm_86) ·
+  [Qwen4-35B-A3B](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt) `MXFP8`. Experts beyond VRAM run from system RAM.
+- **Sweep:** 4K / 16K / 64K / 128K context · 256 decode tokens · 3 reps · int8 KV · speculative decoding off and on.
+- **Layouts:** each card alone, then 2-GPU `peer`.
+- **Telemetry (500 ms):** VRAM, power, clocks, utilisation, PCIe, throttling (NVML) · core / hotspot / VRAM temps
+  ([gputemps](https://github.com/ThomasBaruzier/gddr6-core-junction-vram-temps)) · CPU and RAM (psutil).
+- **Temps:** system idle, loaded idle (model in VRAM) and under load.
+- **PCIe:** host↔GPU and GPU↔GPU bandwidth.
+- **Stress:** [gpu-burn](https://github.com/wilicc/gpu-burn) FP32, 5 min per card, then all cards; steady state = last 60 s.
 
 ## Cards tested
 

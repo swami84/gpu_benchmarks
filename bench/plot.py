@@ -382,12 +382,103 @@ def run_timeseries(run: Path, title: str, plots: Path):
     plt.close(fig)
 
 
+STRESS_BANDS = [("stress", "#fbdada"), ("cooldown", "#e6e6e6")]
+STRESS_NOTE = "gpu-burn stress test · bands: red = burn · grey = cool-down · unshaded = settle + 20 s baseline"
+
+
+def stress_plots(run: Path, title: str, plots: Path):
+    """gpu-burn stress: timeline of temps / power / clocks / fan, and steady-state bars per run."""
+    t = pd.read_csv(run / "stress_telemetry.csv")
+    t = t[~t.phase.isin(["done"])]
+    if t.empty:
+        return
+    t["min"] = (t.t - t.t.min()) / 60
+    t["segment"] = t.phase.str.split("|").str[0]
+    t["kind"] = t.phase.str.split("|").str[1].fillna("")
+    gpus = sorted(t.gpu.unique())
+    host = t[t.gpu == gpus[0]].reset_index(drop=True)
+    n = len(gpus) + 3
+    fig, axes = plt.subplots(n, 1, figsize=(16, 3.2 * n + 0.8), sharex=True)
+    for ax, g in zip(axes, gpus):
+        d = t[t.gpu == g]
+        for col, lab, c in TEMP_COLS:
+            ax.plot(d["min"], d[col], color=c, linewidth=1.0, label=lab)
+        ax.set_ylabel("°C")
+        ax.set_ylim(0, max(100, float(d[[c for c, _, _ in TEMP_COLS]].max().max()) + 5))
+        ax.set_title(f"GPU{g} temperatures", loc="left", pad=22)
+    pa, ca, fa = axes[len(gpus):]
+    for gi, g in enumerate(gpus):
+        d = t[t.gpu == g]
+        pa.plot(d["min"], d.power_w, color=SERIES[gi], linewidth=1.0, label=f"GPU{g}")
+        ca.plot(d["min"], d.sm_clock_mhz, color=SERIES[gi], linewidth=1.0, label=f"GPU{g}")
+        fa.plot(d["min"], d.fan_pct, color=SERIES[gi], linewidth=1.0, label=f"GPU{g}")
+    pa.set_ylabel("W"); pa.set_title("Board power", loc="left", pad=22)
+    ca.set_ylabel("MHz"); ca.set_title("SM clock", loc="left", pad=22)
+    fa.set_ylabel("%"); fa.set_ylim(0, 105); fa.set_title("Fan speed", loc="left", pad=22)
+    for kind, color in STRESS_BANDS:
+        mask = host.kind == kind
+        starts = host["min"][mask & ~mask.shift(fill_value=False)]
+        ends = host["min"][mask & ~mask.shift(-1, fill_value=False)]
+        for s0, s1 in zip(starts, ends):
+            for ax in axes:
+                ax.axvspan(s0, s1, color=color, alpha=0.7, linewidth=0, zorder=0)
+    for ax in axes:
+        ymax = ax.get_ylim()[1]
+        for seg, d in host[host.kind == "stress"].groupby("segment", sort=False):
+            name = "all GPUs" if seg == "all" else seg.upper()
+            ax.text((d["min"].min() + d["min"].max()) / 2, ymax, name, ha="center", va="bottom", fontsize=8,
+                    color=INK2)
+        ax.legend(loc="upper left", bbox_to_anchor=(1.005, 1), fontsize=8)
+    axes[-1].set_xlabel("minutes since stress test start")
+    fig.suptitle(f"{title} — gpu-burn stress test", x=0.01, ha="left", fontsize=13, fontweight="bold")
+    fig.text(0.01, 0.005, STRESS_NOTE, color=INK2, fontsize=8)
+    fig.tight_layout(rect=(0, 0.02, 1, 0.97))
+    fig.savefig(plots / "stress_timeline.png", dpi=120)
+    plt.close(fig)
+
+    s = pd.read_csv(run / "stress.csv")
+    s = s[s.loaded]
+    if s.empty:
+        return
+    metrics = [("temp_core_steady_c", "Core (steady)", "°C"), ("temp_hotspot_steady_c", "Hotspot (steady)", "°C"),
+               ("temp_vram_steady_c", "VRAM junction (steady)", "°C"), ("power_steady_w", "Board power (steady)", "W"),
+               ("sm_clock_steady_mhz", "SM clock (steady)", "MHz"), ("fan_steady_pct", "Fan (steady)", "%")]
+    runs = list(dict.fromkeys(s.run))
+    fig, axes = plt.subplots(2, 3, figsize=(15, 8))
+    w = 0.8 / len(gpus)
+    for ax, (col, lab, unit) in zip(axes.flat, metrics):
+        for gi, g in enumerate(gpus):
+            xs, ys = [], []
+            for ri, r in enumerate(runs):
+                v = s[(s.run == r) & (s.gpu == g)][col]
+                if len(v) and pd.notna(v.iloc[0]):
+                    xs.append(ri + (gi - (len(gpus) - 1) / 2) * w)
+                    ys.append(float(v.iloc[0]))
+            color = [BLUE_DARK, BLUE_LIGHT][gi % 2] if len(gpus) <= 2 else SERIES[gi]
+            bars = ax.bar(xs, ys, width=w * 0.92, color=color, label=f"GPU{g}")
+            ax.bar_label(bars, fmt="%.0f", fontsize=8, color=INK2, padding=2)
+        ax.set_xticks(range(len(runs)), ["all GPUs" if r == "all" else f"{r.upper()} alone" for r in runs])
+        ax.set_title(lab, loc="left"); ax.set_ylabel(unit)
+        ax.margins(y=0.12)
+        ax.grid(axis="x", visible=False)
+    h, l = axes.flat[0].get_legend_handles_labels()
+    fig.legend(h, l, loc="upper right", ncol=len(l), fontsize=9)
+    fig.suptitle(f"{title} — gpu-burn steady state (last 60 s of each burn)", x=0.01, ha="left", fontsize=13,
+                 fontweight="bold")
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.savefig(plots / "stress_summary.png", dpi=120)
+    plt.close(fig)
+
+
 def plot_run(run: Path) -> pd.DataFrame | None:
     sweep = run / "sweep.csv"
-    if not sweep.exists():
-        print(f"skip {run}: no sweep.csv")
-        return None
     sysinfo = json.loads((run / "system.json").read_text())
+    if (run / "stress.csv").exists():
+        (run / "plots").mkdir(exist_ok=True)
+        stress_plots(run, sysinfo["combo"], run / "plots")
+    if not sweep.exists():
+        print(f"skip sweep plots for {run}: no sweep.csv")
+        return None
     df = pd.read_csv(sweep)
     a = agg(df)
     plots = run / "plots"
@@ -454,10 +545,10 @@ def main():
         return
     frames = []
     for combo_dir in sorted(p for p in RESULTS.iterdir() if p.is_dir() and not p.name.startswith("_")):
-        runs = sorted(p for p in combo_dir.iterdir() if (p / "sweep.csv").exists())
+        runs = sorted(p for p in combo_dir.iterdir() if (p / "system.json").exists())
         for run in runs:
             a = plot_run(run)
-            if a is not None and run == runs[-1]:  # latest run per combo goes in the summary
+            if a is not None and run == [r for r in runs if (r / "sweep.csv").exists()][-1]:  # latest run per combo goes in the summary
                 a.insert(1, "run", run.name)
                 frames.append(a)
     if frames:

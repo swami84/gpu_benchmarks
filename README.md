@@ -14,6 +14,8 @@ Benchmarks whatever NVIDIA GPUs are installed with one fixed model, so GPU combi
   core / hotspot / VRAM-junction temperatures ([gputemps](https://github.com/ThomasBaruzier/gddr6-core-junction-vram-temps));
   system and engine CPU and RAM (psutil).
 - **PCIe:** host↔GPU pinned / pageable / bidirectional bandwidth and GPU↔GPU copies, with the link gen/width sampled under load.
+- **Stress test (FurMark-style):** [gpu-burn](https://github.com/wilicc/gpu-burn) FP32 burn, 5 min per card alone, then all cards at once.
+  Each burn starts after temps settle and ends with 2 min of cool-down. Steady state = last 60 s of each card's busy window (≥90 % utilisation).
 
 ## Results
 
@@ -31,7 +33,9 @@ results/
     sweep.csv                    # one row per request: timings + prefill/decode-phase telemetry peaks/means
     sweep_summary.csv            # mean ± SD over repetitions
     telemetry_<layout>_spec-<x>.csv
-    plots/                       # throughput, VRAM, temps, power/util/PCIe, host CPU/RAM, PCIe, time series
+    stress.csv                   # gpu-burn per run x GPU: steady/peak temps, power, clocks, fan, throttle shares, OK/FAULTY
+    stress_telemetry.csv
+    plots/                       # throughput, VRAM, temps, power/util/PCIe, host CPU/RAM, PCIe, time series, stress
 ```
 
 ## Setup (Ubuntu 24.04, NVIDIA driver ≥ 580)
@@ -42,6 +46,7 @@ mkdir -p third_party && cd third_party
 git clone https://github.com/dunkman/Basalt-Ampere.git basalt && git -C basalt checkout v0.12.0-ampere.1
 git clone --depth 1 --branch v4.9.1 https://github.com/NVIDIA/cutlass.git cutlass
 git clone https://github.com/ThomasBaruzier/gddr6-core-junction-vram-temps.git gddr6
+git clone https://github.com/wilicc/gpu-burn.git && make -C gpu-burn CUDAPATH=/usr/local/cuda-12.8 COMPUTE=86
 cd ..
 
 # 2. Root setup: CUDA 13.0 toolkit, gputemps + NOPASSWD sudoers entry, iomem=relaxed kernel param. Reboot after.
@@ -67,11 +72,13 @@ Python deps: `torch`, `pynvml`, `psutil`, `pandas`, `matplotlib`, `requests`.
 
 ```sh
 python bench/sweep.py              # detects the GPUs, runs PCIe test + full sweep -> results/<combo>/<stamp>/
+python bench/stress.py             # gpu-burn stress test -> latest run folder for this combo
 python bench/plot.py --all         # plots for every run, results/summary.csv, results/compare_throughput.png
 ```
 
 Useful options: `--layouts gpu0,2gpu-peer`, `--spec off`, `--depths 4096,16384`, `--reps 1`, `--skip-pcie`,
 `--idle-seconds 60`, `--loaded-idle-seconds 30`, `--tag note`.
+Stress options: `--seconds 300`, `--cooldown 120`, `--mode fp32|tc|fp64`, `--runs gpu0,all`, `--out <run folder>`, `--resummarize <run folder>` (rebuild stress.csv from saved telemetry).
 
 ## Notes
 

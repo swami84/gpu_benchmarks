@@ -17,26 +17,52 @@ Benchmarks whatever NVIDIA GPUs are installed with one fixed model, so GPU combi
 - **Stress test (FurMark-style):** [gpu-burn](https://github.com/wilicc/gpu-burn) FP32 burn, 5 min per card alone, then all cards at once.
   Each burn starts after temps settle and ends with 2 min of cool-down. Steady state = last 60 s of each card's busy window (≥90 % utilisation).
 
+## Cards tested
+
+<!-- cards-table:start -->
+| Card | UUID (serial) | VRAM | PCIe link · H2D | Idle temp °C | Load temp °C | Prefill t/s | Decode t/s | Decode t/s, spec on |
+|---|---|---|---|---|---|---|---|---|
+| [GeForce RTX 3080](results/cards/RTX3080-20G_56cce3af) | `GPU-56cce3af-4af9-a44f-d444-5dca8e6b2465` | 20 GB | Gen4 x16 · 23.1 GB/s | 24 / 33 / 34 | 56 / 67 / 63 | 1.7K / 2.4K / 2.5K / 2.5K | 100 / 96 / 87 / 84 | 161 / 182 / 142 / 152 |
+| [GeForce RTX 3080](results/cards/RTX3080-20G_72c3fa81) | `GPU-72c3fa81-e368-2bf1-64d2-5ea1d247f4da` | 20 GB | Gen4 x16 · 21.9 GB/s | 33 / 43 / 42 | 65 / 75 / 72 | 1.8K / 2.4K / 2.5K / 2.5K | 93 / 95 / 84 / 81 | 174 / 155 / 125 / 142 |
+
+Temps are core / hotspot / VRAM junction. Idle = no engine loaded, after temps settle. Load = mean over prefill + decode, single card, spec off.
+Throughput is at 4K / 16K / 64K / 128K context, single card. PCIe H2D = pinned host→GPU copy, 1 GiB.
+Full rows: [results/cards.csv](results/cards.csv).
+
+**Multi-GPU combinations** (best layout by decode speed):
+
+| Combo | Cards | Layout | Prefill t/s | Decode t/s | Decode t/s, spec on |
+|---|---|---|---|---|---|
+| [2x_RTX3080-20G](results/combos/2x_RTX3080-20G) | RTX3080-20G_56cce3af, RTX3080-20G_72c3fa81 | `2gpu-peer` | 1.7K / 2.3K / 3.4K / 4.0K | 105 / 103 / 97 / 89 | 258 / 219 / 267 / 257 |
+<!-- cards-table:end -->
+
 ## Results
 
-One folder per GPU combination, one sub-folder per run:
+One folder per card and one per multi-GPU combination, one sub-folder per run (session timestamp).
+A card is identified by its NVIDIA GPU UUID: GeForce boards do not report their sticker serial number in software.
+The folder name is `<model>-<VRAM>G_<first 8 hex digits of the UUID>`.
 
 ```
 results/
-  summary.csv                    # mean per combo / layout / spec / depth (latest run per combo)
-  compare_throughput.png         # best layout per combo
-  <combo>/<stamp>/
-    system.json                  # GPUs, VRAM, driver, VBIOS, PCIe max link, CPU, RAM, engine version
-    idle.csv                     # system idle per GPU (no engine, after temps settle): temps, power, fan, clocks
-    layouts.csv                  # per layout: load time, weight placement, loaded-idle temps/power (model in VRAM, no requests)
-    pcie.csv                     # PCIe bandwidth test
-    sweep.csv                    # one row per request: timings + prefill/decode-phase telemetry peaks/means
+  cards.csv                      # one row per card (latest run): the table above, with every depth as a column
+  summary.csv                    # mean per card or combo / layout / spec / depth (latest run of each)
+  compare_throughput.png         # each card alone + best layout per combo
+  cards/<model>-<VRAM>G_<uuid8>/<stamp>/
+    system.json                  # card: name, UUID, VRAM, VBIOS, PCIe max link, power limit; host CPU/RAM; driver; engine
+    idle.csv                     # system idle (no engine, after temps settle): temps, power, fan, clocks
+    pcie.csv                     # host<->GPU bandwidth, pinned / pageable / bidirectional
+    sweep.csv                    # single-card layout, one row per request: timings + prefill/decode telemetry
     sweep_summary.csv            # mean ± SD over repetitions
-    telemetry_<layout>_spec-<x>.csv
-    stress.csv                   # gpu-burn per run x GPU: steady/peak temps, power, clocks, fan, throttle shares, OK/FAULTY
-    stress_telemetry.csv
+    layouts.csv                  # load time, weight placement, loaded-idle temps/power
+    stress.csv                   # gpu-burn on this card alone: steady/peak temps, power, clocks, fan, throttling, OK/FAULTY
+    telemetry_gpu<i>_spec-<x>.csv, idle_telemetry.csv, stress_telemetry.csv
     plots/                       # throughput, VRAM, temps, power/util/PCIe, host CPU/RAM, PCIe, time series, stress
+  combos/<combo>/<stamp>/        # same files for multi-GPU layouts (peer), GPU<->GPU copies and the all-cards stress run;
+                                 # system.json lists the cards used
 ```
+
+Raw sessions are captured in `runs/<combo>/<stamp>/` (gitignored). `bench/organize.py` splits them into the folders above.
+`<i>` is the card's GPU index in that session.
 
 ## Setup (Ubuntu 24.04, NVIDIA driver ≥ 580)
 
@@ -71,14 +97,15 @@ Python deps: `torch`, `pynvml`, `psutil`, `pandas`, `matplotlib`, `requests`.
 ## Running
 
 ```sh
-python bench/sweep.py              # detects the GPUs, runs PCIe test + full sweep -> results/<combo>/<stamp>/
-python bench/stress.py             # gpu-burn stress test -> latest run folder for this combo
-python bench/plot.py --all         # plots for every run, results/summary.csv, results/compare_throughput.png
+python bench/sweep.py              # detects the GPUs, runs idle + PCIe + full sweep -> runs/, then results/cards + results/combos
+python bench/stress.py             # gpu-burn stress test into the latest session, then re-splits it
+python bench/plot.py --all         # plots for every run, results/cards.csv, summary.csv, compare_throughput.png, README table
 ```
 
 Useful options: `--layouts gpu0,2gpu-peer`, `--spec off`, `--depths 4096,16384`, `--reps 1`, `--skip-pcie`,
 `--idle-seconds 60`, `--loaded-idle-seconds 30`, `--tag note`.
-Stress options: `--seconds 300`, `--cooldown 120`, `--mode fp32|tc|fp64`, `--runs gpu0,all`, `--out <run folder>`, `--resummarize <run folder>` (rebuild stress.csv from saved telemetry).
+Stress options: `--seconds 300`, `--cooldown 120`, `--mode fp32|tc|fp64`, `--runs gpu0,all`, `--out <session folder>`, `--resummarize <session folder>` (rebuild stress.csv from saved telemetry).
+Re-split a session by hand: `python bench/organize.py runs/<combo>/<stamp>` (or `--all`).
 
 ## Notes
 

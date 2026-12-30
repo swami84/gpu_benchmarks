@@ -17,6 +17,7 @@ BASALT_DIR = ROOT / "third_party" / "basalt"
 BASALT_BIN = BASALT_DIR / "bin"
 MODEL = ROOT / "models" / "Qwen4-35B-A3B-MXFP8.basalt"
 RESULTS = ROOT / "results"
+RUNS = ROOT / "runs"  # raw sessions (gitignored); bench/organize.py splits them into results/
 CUDA13_LIB = "/usr/local/cuda-13.0/lib64"
 
 
@@ -70,6 +71,13 @@ def gpu_inventory() -> list[dict]:
 def short_gpu_name(name: str) -> str:
     n = name.replace("NVIDIA ", "").replace("GeForce ", "")
     return re.sub(r"\s+", "", n)
+
+
+def card_id(g: dict) -> str:
+    """Stable per-card folder name: model, VRAM and the first 8 hex digits of the GPU UUID.
+    GeForce boards report no serial number through NVML, so the UUID stands in for it."""
+    short = g["uuid"].removeprefix("GPU-").split("-")[0]
+    return f"{short_gpu_name(g['name'])}-{round(g['vram_total_mib'] / 1024)}G_{short}"
 
 
 def combo_id(gpus: list[dict]) -> str:

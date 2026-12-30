@@ -3,7 +3,8 @@
 Per run: wait for temps to settle, 20 s baseline, --seconds of gpu-burn, then --cooldown seconds of recovery.
 Telemetry (temps, power, clocks, fan, throttle reasons) is sampled throughout.
 
-Writes into the run folder (default: latest run for the installed combo, else a new one):
+Writes into the raw session folder runs/<combo>/<stamp>/ (default: latest one for the installed combo, else a
+new one), then splits it into results/cards/ and results/combos/ (bench/organize.py):
   stress.csv            one row per run x GPU: steady-state (last 60 s) and peak figures, throttle shares, result
   stress_telemetry.csv  raw samples, phases "<run>|settle|pre|stress|cooldown"
   logs/stress_<run>.log gpu-burn output (kept local)
@@ -24,7 +25,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import RESULTS, ROOT, combo_id, system_info, write_json  # noqa: E402
+from common import ROOT, RUNS, combo_id, system_info, write_json  # noqa: E402
+from organize import organize  # noqa: E402
 from idle import wait_settled  # noqa: E402
 from telemetry import Telemetry  # noqa: E402
 
@@ -41,7 +43,7 @@ THR_HW = 0x8 | 0x80        # HW slowdown / HW power brake
 
 
 def latest_run_dir(combo: str) -> Path | None:
-    d = RESULTS / combo
+    d = RUNS / combo
     runs = sorted(p for p in d.iterdir() if (p / "system.json").exists()) if d.exists() else []
     return runs[-1] if runs else None
 
@@ -158,6 +160,7 @@ def resummarize(run_dir: Path):
         w.writeheader()
         w.writerows(rows)
     print(f"stress.csv rebuilt -> {run_dir}")
+    organize(run_dir)
 
 
 def main():
@@ -167,7 +170,7 @@ def main():
     ap.add_argument("--settle-max", type=float, default=600, help="max wait for temps to settle before each run")
     ap.add_argument("--mode", choices=list(MODES), default="fp32")
     ap.add_argument("--runs", help="comma list of run names (gpu0,gpu1,all); default every card alone, then all")
-    ap.add_argument("--out", type=Path, help="run folder (default: latest run for this combo)")
+    ap.add_argument("--out", type=Path, help="session folder (default: latest runs/<combo>/<stamp>)")
     ap.add_argument("--resummarize", type=Path, metavar="RUN_DIR",
                     help="rebuild stress.csv from stress_telemetry.csv + logs in RUN_DIR (no burn)")
     args = ap.parse_args()
@@ -181,7 +184,7 @@ def main():
     sysinfo["combo"] = combo_id(sysinfo["gpus"])
     run_dir = args.out or latest_run_dir(sysinfo["combo"])
     if run_dir is None:
-        run_dir = RESULTS / sysinfo["combo"] / dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        run_dir = RUNS / sysinfo["combo"] / dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     if not (run_dir / "system.json").exists():
         write_json(run_dir / "system.json", sysinfo)
     driver = sysinfo["gpus"][0].get("driver", "")
@@ -224,6 +227,7 @@ def main():
                 w.writeheader()
                 w.writerows(rows)
     print(f"stress.csv -> {run_dir}", flush=True)
+    organize(run_dir)
 
 
 if __name__ == "__main__":

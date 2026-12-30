@@ -3,7 +3,7 @@
 Waits until GPU temperatures settle (core temp falls by <= 1 C over 60 s, up to --settle-max seconds), then
 samples for --seconds. Writes idle.csv (one row per GPU: mean / min / max) and idle_telemetry.csv into --out.
 
-  python bench/idle.py --out results/<combo>/<stamp>
+  python bench/idle.py --out runs/<combo>/<stamp>
 """
 from __future__ import annotations
 

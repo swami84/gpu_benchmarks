@@ -1,0 +1,58 @@
+{
+  "timestamp": "2026-12-29T17:29:45",
+  "hostname": "swami-desktop",
+  "kernel": "6.8.0-149-generic",
+  "cpu_model": "AMD EPYC 7C13 64-Core Processor",
+  "cpu_cores": 64,
+  "cpu_threads": 128,
+  "ram_total_gib": 503.5,
+  "basalt_version": "v0.12.0-ampere.1",
+  "model": "Qwen4-35B-A3B-MXFP8.basalt",
+  "gpus": [
+    {
+      "index": 0,
+      "name": "NVIDIA GeForce RTX 3080",
+      "uuid": "GPU-56cce3af-4af9-a44f-d444-5dca8e6b2465",
+      "pci_bus_id": "00000000:81:00.0",
+      "vram_total_mib": 20480,
+      "vram_used_idle_mib": 441,
+      "vbios": "94.02.27.00.14",
+      "pcie_gen_max": 4,
+      "pcie_width_max": 16,
+      "power_limit_w": 320.0,
+      "sm_clock_max_mhz": 2100,
+      "mem_clock_max_mhz": 9501,
+      "display_active": false,
+      "compute_capability": "8.6",
+      "driver": "580.178.04",
+      "card_id": "RTX3080-20G_56cce3af"
+    }
+  ],
+  "combo": "2x_RTX3080-20G",
+  "sweep": {
+    "layouts": [
+      "gpu0",
+      "gpu1",
+      "2gpu-peer"
+    ],
+    "spec": "off,on",
+    "depths": [
+      4096,
+      16384,
+      65536,
+      131072
+    ],
+    "decode_tokens": 256,
+    "reps": 3,
+    "kv": "int8",
+    "max_context": 135000
+  },
+  "card_id": "RTX3080-20G_56cce3af",
+  "uuid": "GPU-56cce3af-4af9-a44f-d444-5dca8e6b2465",
+  "session_combo": "2x_RTX3080-20G",
+  "session_gpu_index": 0,
+  "session_cards": [
+    "RTX3080-20G_56cce3af",
+    "RTX3080-20G_72c3fa81"
+  ]
+}

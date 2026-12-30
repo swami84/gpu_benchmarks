@@ -1,14 +1,16 @@
-"""Plots for one sweep run (results/<combo>/<stamp>/plots/) and a cross-combo comparison (results/).
+"""Plots for each card / combo run (results/{cards,combos}/<id>/<stamp>/plots/), a cross-run comparison
+and the README cards table.
 
 Usage:
-  python bench/plot.py results/<combo>/<stamp>     # one run
-  python bench/plot.py --all                        # every run + results/summary.csv + results/compare_*.png
+  python bench/plot.py results/cards/<card>/<stamp>   # one run
+  python bench/plot.py --all                          # every run + cards.csv, summary.csv, compare png, README
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -294,6 +296,9 @@ def timeseries(tel_csv: Path, title: str, out: Path):
     plt.close(fig)
 
 
+GAP_S = 30
+
+
 def run_timeline(run: Path) -> pd.DataFrame | None:
     """Every telemetry file of a run (system idle + each layout) on one clock, in time order."""
     frames = []
@@ -310,7 +315,15 @@ def run_timeline(run: Path) -> pd.DataFrame | None:
     if not frames:
         return None
     t = pd.concat(frames, ignore_index=True).sort_values(["t", "gpu"]).reset_index(drop=True)
-    t["min"] = (t.t - t.t.min()) / 60
+    # shorten idle gaps between segments (other cards' runs, cool-down before the idle sample) to GAP_S
+    spans = t.groupby("segment").t.agg(["min", "max"]).sort_values("min")
+    shift, prev_end, offsets = 0.0, None, {}
+    for seg, r in spans.iterrows():
+        if prev_end is not None and r["min"] - prev_end > GAP_S:
+            shift += r["min"] - prev_end - GAP_S
+        offsets[seg] = shift
+        prev_end = r["max"] if prev_end is None else max(prev_end, r["max"])
+    t["min"] = (t.t - t.segment.map(offsets) - t.t.min()) / 60
     # a NaN row per GPU between segments so lines break across gaps (server restarts, cool-down before idle)
     gaps = []
     for g, d in t.groupby("gpu"):
@@ -354,7 +367,7 @@ def run_timeseries(run: Path, title: str, plots: Path):
     shade_phases(axes, host, "min")
     for ax in axes:
         label_segments(ax, host)
-    axes[-1].set_xlabel("minutes since run start")
+    axes[-1].set_xlabel("minutes since run start (gaps between segments shortened to 30 s)")
     fig.suptitle(f"{title} — temperatures, idle and under load", x=0.01, ha="left", fontsize=13, fontweight="bold")
     fig.text(0.01, 0.005, PHASE_NOTE, color=INK2, fontsize=8)
     fig.tight_layout(rect=(0, 0.02, 1, 0.97))
@@ -373,7 +386,7 @@ def run_timeseries(run: Path, title: str, plots: Path):
     for ax in axes:
         label_segments(ax, host)
         ax.legend(loc="upper left", bbox_to_anchor=(1.005, 1), fontsize=8)
-    axes[-1].set_xlabel("minutes since run start")
+    axes[-1].set_xlabel("minutes since run start (gaps between segments shortened to 30 s)")
     fig.suptitle(f"{title} — power and utilisation, idle and under load", x=0.01, ha="left", fontsize=13,
                  fontweight="bold")
     fig.text(0.01, 0.005, PHASE_NOTE, color=INK2, fontsize=8)
@@ -473,9 +486,10 @@ def stress_plots(run: Path, title: str, plots: Path):
 def plot_run(run: Path) -> pd.DataFrame | None:
     sweep = run / "sweep.csv"
     sysinfo = json.loads((run / "system.json").read_text())
+    unit = sysinfo.get("card_id") or sysinfo["combo"]
     if (run / "stress.csv").exists():
         (run / "plots").mkdir(exist_ok=True)
-        stress_plots(run, sysinfo["combo"], run / "plots")
+        stress_plots(run, unit, run / "plots")
     if not sweep.exists():
         print(f"skip sweep plots for {run}: no sweep.csv")
         return None
@@ -485,7 +499,7 @@ def plot_run(run: Path) -> pd.DataFrame | None:
     plots.mkdir(exist_ok=True)
     gnames = ", ".join(f"GPU{g['index']} {g['name'].replace('NVIDIA GeForce ', '')} {round(g['vram_total_mib']/1024)}GB"
                        for g in sysinfo["gpus"])
-    title = f"{sysinfo['combo']}  ·  Qwen4-35B-A3B MXFP8  ·  {gnames}"
+    title = f"{unit}  ·  Qwen4-35B-A3B MXFP8  ·  {gnames}"
     gpus = [g["index"] for g in sysinfo["gpus"]]
     a.to_csv(run / "sweep_summary.csv", index=False)
     throughput(a, title, plots / "throughput.png")
@@ -498,24 +512,24 @@ def plot_run(run: Path) -> pd.DataFrame | None:
                            ("dc_gpu{g}_util_mean_pct", "GPU utilisation", "%"),
                            ("dc_gpu{g}_pcie_rx_mean_mbps", "PCIe RX (host→GPU)", "MB/s")], title, plots / "power_util_pcie.png")
     host_bars(a, title, plots / "host.png")
-    temp_states(run, a, gpus, sysinfo["combo"], plots / "temps_idle_vs_load.png")
-    run_timeseries(run, sysinfo["combo"], plots)
+    temp_states(run, a, gpus, unit, plots / "temps_idle_vs_load.png")
+    run_timeseries(run, unit, plots)
     if (run / "pcie.csv").exists():
-        pcie_plot(run / "pcie.csv", sysinfo["combo"], plots / "pcie.png")
+        pcie_plot(run / "pcie.csv", unit, plots / "pcie.png")
     for tel in sorted(run.glob("telemetry_*.csv")):
-        timeseries(tel, f"{sysinfo['combo']} · {tel.stem.replace('telemetry_', '')}", plots / f"ts_{tel.stem[10:]}.png")
+        timeseries(tel, f"{unit} · {tel.stem.replace('telemetry_', '')}", plots / f"ts_{tel.stem[10:]}.png")
     print(f"plots -> {plots}")
     return a
 
 
 def compare(summary: pd.DataFrame, out_dir: Path):
-    """Best layout per combo (spec off and on), prefill and decode vs depth."""
-    combos = list(dict.fromkeys(summary.combo))
+    """Best layout per card / combo (spec off and on), prefill and decode vs depth."""
+    combos = list(dict.fromkeys(summary.unit))
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.8))
     for ax, metric, label in [(axes[0], "prefill_tps", "Prefill (tokens/s)"), (axes[1], "decode_tps", "Decode (tokens/s)")]:
         for ci, combo in enumerate(combos):
             for spec in ("off", "on"):
-                d = summary[(summary.combo == combo) & (summary.spec == spec)]
+                d = summary[(summary.unit == combo) & (summary.spec == spec)]
                 if d.empty:
                     continue
                 best = d.loc[d.groupby("depth_target")[metric].idxmax()].sort_values("depth_target")
@@ -528,11 +542,120 @@ def compare(summary: pd.DataFrame, out_dir: Path):
         ax.set_ylim(bottom=0)
         ax.set_xlabel("Context depth (prompt tokens)")
         ax.set_ylabel(label)
-        ax.set_title(label.split(" (")[0] + " — best layout per GPU combo", loc="left")
+        ax.set_title(label.split(" (")[0] + " — per card, and best layout per GPU combo", loc="left")
     axes[1].legend(loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=9)
     fig.tight_layout()
     fig.savefig(out_dir / "compare_throughput.png", dpi=140)
     plt.close(fig)
+
+
+README = RESULTS.parent / "README.md"
+TABLE_START, TABLE_END = "<!-- cards-table:start -->", "<!-- cards-table:end -->"
+TABLE_DEPTHS = [4096, 16384, 65536, 131072]
+
+
+def _fmt_series(d: pd.DataFrame, col: str, k: bool = False) -> str:
+    vals = []
+    for depth in TABLE_DEPTHS:
+        v = d[d.depth_target == depth][col]
+        if v.empty or pd.isna(v.iloc[0]):
+            vals.append("–")
+        else:
+            x = float(v.iloc[0])
+            vals.append(f"{x / 1000:.1f}K" if k and x >= 1000 else f"{x:.0f}")
+    return " / ".join(vals)
+
+
+def _temps(vals) -> str:
+    return " / ".join("–" if v is None or pd.isna(v) else f"{v:.0f}" for v in vals)
+
+
+def card_row(run: Path, a: pd.DataFrame | None) -> dict:
+    """README facts for one card run: identity, PCIe, idle + inference-load temps, single-card throughput."""
+    info = json.loads((run / "system.json").read_text())
+    g = info["gpus"][0]
+    i = g["index"]
+    sensors = ["temp_core_c", "temp_hotspot_c", "temp_vram_c"]
+    row = {"card": info["card_id"], "name": g["name"].replace("NVIDIA ", ""), "uuid": g["uuid"],
+           "vram_gib": round(g["vram_total_mib"] / 1024), "run": run.name}
+    pcie = run / "pcie.csv"
+    if pcie.exists():
+        p = pd.read_csv(pcie)
+        h2d = p[p.test == "h2d_pinned"]
+        h2d = h2d[h2d.size_mb == h2d.size_mb.max()]
+        row["pcie_link"] = f"Gen{int(p.link_gen.max())} x{int(p.link_width.max())}"
+        row["pcie_h2d_gbps"] = round(float(h2d.gbps.mean()), 1) if not h2d.empty else None
+    idle = run / "idle.csv"
+    if idle.exists():
+        r = pd.read_csv(idle).iloc[0]
+        row.update({f"idle_{s}": r.get(f"{s}_mean") for s in sensors})
+    tel = run / f"telemetry_gpu{i}_spec-off.csv"
+    if tel.exists():
+        t = pd.read_csv(tel)
+        t = t[(t.gpu == i) & t.phase.fillna("").str.contains(r"\|(?:prefill|decode)$")]
+        row.update({f"load_{s}": t[s].mean() for s in sensors})
+    if a is not None:
+        d = a[(a.layout == f"gpu{i}") & (a.spec == "off")]
+        don = a[(a.layout == f"gpu{i}") & (a.spec == "on")]
+        row["prefill"] = _fmt_series(d, "prefill_tps", k=True)
+        row["decode"] = _fmt_series(d, "decode_tps")
+        row["decode_spec"] = _fmt_series(don, "decode_tps")
+        for depth in TABLE_DEPTHS:
+            for col, src in [("prefill_tps", d), ("decode_tps", d)]:
+                v = src[src.depth_target == depth][col]
+                row[f"{col}_{depth // 1024}k"] = round(float(v.iloc[0]), 1) if not v.empty else None
+            v = don[don.depth_target == depth]["decode_tps"]
+            row[f"decode_spec_tps_{depth // 1024}k"] = round(float(v.iloc[0]), 1) if not v.empty else None
+    return row
+
+
+def combo_row(run: Path, a: pd.DataFrame | None) -> dict | None:
+    info = json.loads((run / "system.json").read_text())
+    if a is None or a.empty:
+        return None
+    best = {}
+    for spec in ("off", "on"):
+        d = a[a.spec == spec]
+        if d.empty:
+            continue
+        lay = d.groupby("layout").decode_tps.mean().idxmax()
+        best[spec] = d[d.layout == lay]
+    off = best.get("off", pd.DataFrame(columns=["depth_target"]))
+    on = best.get("on", pd.DataFrame(columns=["depth_target"]))
+    return {"combo": f"[{info['combo']}](results/combos/{info['combo']})", "cards": ", ".join(info.get("cards", [])),
+            "run": run.name,
+            "layout": off.layout.iloc[0] if len(off) else "", "prefill": _fmt_series(off, "prefill_tps", k=True),
+            "decode": _fmt_series(off, "decode_tps"), "decode_spec": _fmt_series(on, "decode_tps")}
+
+
+def update_readme(cards: list[dict], combos: list[dict]):
+    hdr = ("| Card | UUID (serial) | VRAM | PCIe link · H2D | Idle temp °C | Load temp °C | "
+           "Prefill t/s | Decode t/s | Decode t/s, spec on |\n|---|---|---|---|---|---|---|---|---|\n")
+    lines = []
+    for r in cards:
+        pcie = f"{r.get('pcie_link', '–')} · {r.get('pcie_h2d_gbps', '–')} GB/s"
+        lines.append(f"| [{r['name']}](results/cards/{r['card']}) | `{r['uuid']}` | {r['vram_gib']} GB | {pcie} | "
+                     f"{_temps([r.get('idle_temp_core_c'), r.get('idle_temp_hotspot_c'), r.get('idle_temp_vram_c')])} | "
+                     f"{_temps([r.get('load_temp_core_c'), r.get('load_temp_hotspot_c'), r.get('load_temp_vram_c')])} | "
+                     f"{r.get('prefill', '–')} | {r.get('decode', '–')} | {r.get('decode_spec', '–')} |")
+    md = hdr + "\n".join(lines) + "\n"
+    md += ("\nTemps are core / hotspot / VRAM junction. Idle = no engine loaded, after temps settle. "
+           "Load = mean over prefill + decode, single card, spec off.\n"
+           "Throughput is at 4K / 16K / 64K / 128K context, single card. PCIe H2D = pinned host→GPU copy, 1 GiB.\n"
+           "Full rows: [results/cards.csv](results/cards.csv).\n")
+    if combos:
+        md += ("\n**Multi-GPU combinations** (best layout by decode speed):\n\n"
+               "| Combo | Cards | Layout | Prefill t/s | Decode t/s | Decode t/s, spec on |\n|---|---|---|---|---|---|\n")
+        md += "\n".join(f"| {c['combo']} | {c['cards']} | `{c['layout']}` | {c['prefill']} | {c['decode']} | "
+                        f"{c['decode_spec']} |" for c in combos) + "\n"
+    text = README.read_text()
+    block = f"{TABLE_START}\n{md}{TABLE_END}"
+    if TABLE_START in text:
+        text = re.sub(re.escape(TABLE_START) + r".*?" + re.escape(TABLE_END), lambda _: block, text, flags=re.S)
+    else:
+        text = text.replace("\n## Results\n", f"\n## Cards tested\n\n{block}\n\n## Results\n", 1)
+    README.write_text(text)
+    print(f"README table -> {README}")
 
 
 def main():
@@ -543,19 +666,32 @@ def main():
     if args.run:
         plot_run(args.run)
         return
-    frames = []
-    for combo_dir in sorted(p for p in RESULTS.iterdir() if p.is_dir() and not p.name.startswith("_")):
-        runs = sorted(p for p in combo_dir.iterdir() if (p / "system.json").exists())
-        for run in runs:
-            a = plot_run(run)
-            if a is not None and run == [r for r in runs if (r / "sweep.csv").exists()][-1]:  # latest run per combo goes in the summary
-                a.insert(1, "run", run.name)
-                frames.append(a)
+    frames, cards, combos = [], [], []
+    for kind in ("cards", "combos"):
+        base = RESULTS / kind
+        for unit_dir in sorted(p for p in base.iterdir() if p.is_dir()) if base.exists() else []:
+            runs = sorted(p for p in unit_dir.iterdir() if (p / "system.json").exists())
+            for run in runs:
+                a = plot_run(run)
+                if run != runs[-1]:
+                    continue  # latest run per card / combo feeds the summary and README
+                if a is not None:
+                    a = a.copy()
+                    a.insert(0, "unit", unit_dir.name)
+                    a.insert(1, "run", run.name)
+                    frames.append(a)
+                if kind == "cards":
+                    cards.append(card_row(run, a))
+                elif (r := combo_row(run, a)) is not None:
+                    combos.append(r)
     if frames:
         summary = pd.concat(frames, ignore_index=True)
         summary.to_csv(RESULTS / "summary.csv", index=False)
         compare(summary, RESULTS)
         print(f"summary -> {RESULTS / 'summary.csv'}")
+    if cards:
+        pd.DataFrame(cards).to_csv(RESULTS / "cards.csv", index=False)
+        update_readme(cards, combos)
 
 
 if __name__ == "__main__":

@@ -7,3 +7,6 @@ logs/
 __pycache__/
 *.pyc
 .venv/
+
+# raw sessions; bench/organize.py splits them into results/cards and results/combos
+runs/

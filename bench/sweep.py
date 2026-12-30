@@ -6,7 +6,8 @@ requests of N prompt tokens with 256 forced output tokens (EOS banned), 3 repeti
 unique prefix so nothing comes from the prompt cache. Telemetry runs throughout; per-request rows carry the
 engine timings and the peak / mean telemetry of the prefill and decode phases.
 
-Outputs under results/<combo>/<run-stamp>/: system.json, pcie.csv, sweep.csv, telemetry_<layout>.csv, logs/.
+Raw session under runs/<combo>/<stamp>/ (system.json, idle, pcie, sweep, telemetry, logs/), then split by
+bench/organize.py into results/cards/<card>/<stamp>/ and results/combos/<combo>/<stamp>/.
 """
 from __future__ import annotations
 
@@ -27,8 +28,9 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import BASALT_BIN, BASALT_DIR, MODEL, RESULTS, ROOT, basalt_env, combo_id, system_info, write_json  # noqa: E402
+from common import BASALT_BIN, BASALT_DIR, MODEL, ROOT, RUNS, basalt_env, combo_id, system_info, write_json  # noqa: E402
 from telemetry import Telemetry, summarize  # noqa: E402
+from organize import organize  # noqa: E402
 from idle import measure_idle, stats as idle_stats  # noqa: E402
 
 DEPTHS = [4096, 16384, 65536, 131072]
@@ -250,7 +252,7 @@ def main():
     sysinfo = system_info()
     sysinfo["combo"] = combo_id(sysinfo["gpus"])
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + (f"_{args.tag}" if args.tag else "")
-    run_dir = RESULTS / sysinfo["combo"] / stamp
+    run_dir = RUNS / sysinfo["combo"] / stamp
     all_layouts = layouts(len(sysinfo["gpus"]))
     if args.layouts:
         want = args.layouts.split(",")
@@ -310,6 +312,7 @@ def main():
             finally:
                 tel.stop()
     print(f"done -> {run_dir}", flush=True)
+    organize(run_dir)
 
 
 if __name__ == "__main__":

@@ -5,12 +5,13 @@ LLM inference and stress benchmarks for the installed NVIDIA GPUs, one fixed mod
 **System:** ASRock Rack ROMED8-2T · AMD EPYC 7C13 (64C / 128T) · 512 GB RAM · Ubuntu 24.04 (kernel 6.8) ·
 NVIDIA driver 580 (CUDA 13.0) · all cards on PCIe 4.0 x16 CPU lanes
 
-- **Engine / model:** [Basalt-Ampere](https://github.com/dunkman/Basalt-Ampere) `v0.12.0-ampere.1` (sm_86) ·
+- **Engine / model:** [Basalt-Ampere](https://github.com/dunkman/Basalt-Ampere) `v0.12.0-ampere.1` (Ampere, sm_86) or
+  [Basalt-Ada](https://github.com/KurrynDev13/Basalt-Ada) `v0.12.0-ada.3` (Ada, sm_89; hardware FP8) ·
   [Qwen4-35B-A3B](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt) `MXFP8`. Experts beyond VRAM run from system RAM.
 - **Sweep:** 4K / 16K / 64K / 128K context · 256 decode tokens · 3 reps · int8 KV · speculative decoding off and on.
 - **Turing (sm_75):** [basalt-turing](https://github.com/hicaonmb/basalt-turing) 2-card TP2 · Qwen4-35B-A3B `UD-IQ4_NL`;
   cards exchange through host memory (no NVLink). Not directly comparable with the MXFP8 runs.
-- **Layouts:** each card alone, then 2-GPU `peer` (Ampere) or `tp2` (Turing, pairs only).
+- **Layouts:** each card alone, then 2-GPU `peer` (Ampere / Ada) or `tp2` (Turing, pairs only).
 - **Telemetry (500 ms):** VRAM, power, clocks, utilisation, PCIe, throttling (NVML) · core / hotspot / VRAM temps
   ([gputemps](https://github.com/ThomasBaruzier/gddr6-core-junction-vram-temps)) · CPU and RAM (psutil).
 - **Temps:** system idle, loaded idle (model in VRAM) and under load.
@@ -26,6 +27,8 @@ NVIDIA driver 580 (CUDA 13.0) · all cards on PCIe 4.0 x16 CPU lanes
 | [GeForce RTX 2080 Ti](results/cards/RTX2080Ti-22G_765a4ad3) | `GPU-765a4ad3-dba5-7441-bb4a-ba7061cd5fbe` | 22 GB | Gen3 x16 · 13.1 GB/s | 37 / 50 / – | 65 / 80 / – (2gpu-tp2) | – | – | – |
 | [GeForce RTX 3080](results/cards/RTX3080-20G_56cce3af) | `GPU-56cce3af-4af9-a44f-d444-5dca8e6b2465` | 20 GB | Gen4 x16 · 23.1 GB/s | 24 / 33 / 34 | 56 / 67 / 63 | 1.7K / 2.4K / 2.5K / 2.5K | 100 / 96 / 87 / 84 | 161 / 182 / 142 / 152 |
 | [GeForce RTX 3080](results/cards/RTX3080-20G_72c3fa81) | `GPU-72c3fa81-e368-2bf1-64d2-5ea1d247f4da` | 20 GB | Gen4 x16 · 21.9 GB/s | 33 / 43 / 42 | 65 / 75 / 72 | 1.8K / 2.4K / 2.5K / 2.5K | 93 / 95 / 84 / 81 | 174 / 155 / 125 / 142 |
+| [GeForce RTX 4080](results/cards/RTX4080-32G_61911054) | `GPU-61911054-1bfa-0030-ab4e-8739b3d00fbc` | 32 GB | Gen4 x16 · 19.0 GB/s | 31 / 39 / 38 | 54 / 62 / 56 | 7.8K / 9.4K / 9.9K / 9.6K | 118 / 114 / 102 / 99 | 317 / 215 / 157 / 197 |
+| [GeForce RTX 4080](results/cards/RTX4080-32G_d1f19613) | `GPU-d1f19613-e58a-0af1-38cc-aa21d727cb06` | 32 GB | Gen4 x16 · 21.1 GB/s | 24 / 30 / 26 | 47 / 54 / 49 | 8.1K / 9.4K / 10.1K / 9.8K | 122 / 119 / 106 / 103 | 324 / 248 / 159 / 223 |
 
 Temps are core / hotspot / VRAM junction. Idle = no engine loaded, after temps settle. Load = mean over prefill + decode, single card, spec off (a layout name in brackets: the card has no single-card mode, so its share of that multi-GPU run).
 Throughput is at 4K / 16K / 64K / 128K context, single card. PCIe H2D = pinned host→GPU copy, 1 GiB.
@@ -37,6 +40,7 @@ Full rows: [results/cards.csv](results/cards.csv).
 |---|---|---|---|---|---|---|
 | [2x_RTX2080Ti-22G](results/combos/2x_RTX2080Ti-22G) | RTX2080Ti-22G_2d0afe38, RTX2080Ti-22G_765a4ad3 | basalt-turing TP2 · UD-IQ4_NL (Q8_0 PLE) · host ring, FP16 unlocked | `2gpu-tp2` | 4.4K / 5.6K / 6.1K / 5.9K | 112 / 112 / 112 / 110 | 231 / 200 / 210 / 218 |
 | [2x_RTX3080-20G](results/combos/2x_RTX3080-20G) | RTX3080-20G_56cce3af, RTX3080-20G_72c3fa81 | Basalt-Ampere · MXFP8 | `2gpu-peer` | 1.7K / 2.3K / 3.4K / 4.0K | 105 / 103 / 97 / 89 | 258 / 219 / 267 / 257 |
+| [2x_RTX4080-32G](results/combos/2x_RTX4080-32G) | RTX4080-32G_d1f19613, RTX4080-32G_61911054 | Basalt-Ada · MXFP8 | `2gpu-peer` | 6.8K / 8.1K / 8.8K / 11.9K | 120 / 119 / 115 / 109 | 333 / 264 / 266 / 277 |
 <!-- cards-table:end -->
 
 ## Results
@@ -87,6 +91,14 @@ CUTLASS_PATH=$PWD/../cutlass CUDACXX=/usr/local/cuda-13.0/bin/nvcc \
   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=86 -DBASALT_MODELS=all \
   -DCUDAToolkit_ROOT=/usr/local/cuda-13.0
 PATH=/usr/local/cuda-13.0/bin:$PATH cmake --build build
+
+# 3b. Ada (sm_89, RTX 40-series): Basalt-Ada as a worktree of the same checkout (basalt builds one arch at a time)
+git remote add ada https://github.com/KurrynDev13/Basalt-Ada.git && git fetch ada --tags
+git worktree add --detach ../basalt-ada v0.12.0-ada.3 && cd ../basalt-ada
+CUTLASS_PATH=$PWD/../cutlass CUDACXX=/usr/local/cuda-13.0/bin/nvcc \
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBASALT_MODELS=qwen4exp \
+  -DCUDAToolkit_ROOT=/usr/local/cuda-13.0
+PATH=/usr/local/cuda-13.0/bin:$PATH cmake --build build
 cd ../..
 
 # 4. Model (62 GB)
@@ -135,3 +147,5 @@ Re-split a session by hand: `python bench/organize.py runs/<combo>/<stamp>` (or 
 
 - Prefill / decode figures are the engine's request-level timings (`prompt_per_second`, `predicted_per_second`), streamed via `/v1/chat/completions` with EOS banned so every request decodes exactly 256 tokens.
   The Turing TP2 engine cannot ban EOS: its prompts ask for a long reply and `decode_tokens` records the count (a few stop early).
+- The harness picks the engine from the cards' compute capability: < 8.0 basalt-turing TP2, 8.0–8.6 Basalt-Ampere, ≥ 8.9 Basalt-Ada.
+- In `peer` mode, prompts that leave too little VRAM on the main card are split by layer across both cards ("prompt split", layers 20–39 on the second card); on the 4080s this kicks in at 128K and lifts prefill above the 64K figure.

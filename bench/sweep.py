@@ -28,7 +28,7 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import (BASALT_BIN, BASALT_DIR, MODEL, ROOT, RUNS, TURING_DIR, TURING_MODEL_DIR, basalt_env,  # noqa: E402
+from common import (BACKENDS, BASALT_DIR, MODEL, ROOT, RUNS, TURING_DIR, TURING_MODEL_DIR, basalt_env,  # noqa: E402
                     combo_id, system_info, write_json)
 from telemetry import Telemetry, summarize  # noqa: E402
 from organize import organize  # noqa: E402
@@ -96,7 +96,7 @@ class Server:
         if BACKEND == "basalt-turing-tp2":
             cmd, env, cwd = self._tp2_cmd()
         else:
-            cmd = [str(BASALT_BIN / "basalt"), "serve", "--model", str(MODEL), "--gpu", self.layout["gpu"],
+            cmd = [str(BACKENDS[BACKEND]["dir"] / "bin" / "basalt"), "serve", "--model", str(MODEL), "--gpu", self.layout["gpu"],
                    "--max-context", str(MAX_CONTEXT), "--kv", "int8", "--port", str(PORT)]
             if self.layout["mode"]:
                 cmd += ["--gpu-mode", self.layout["mode"]]
@@ -297,8 +297,8 @@ def main():
     depths = [int(x) for x in args.depths.split(",")]
     sysinfo["sweep"] = {"layouts": [l["name"] for l in all_layouts], "spec": args.spec, "depths": depths,
                         "decode_tokens": DECODE_TOKENS, "reps": args.reps, "max_context": MAX_CONTEXT,
-                        "kv": "int8" if BACKEND == "basalt-ampere" else "engine default",
-                        "eos_banned": BACKEND == "basalt-ampere"}
+                        "kv": "int8" if BACKEND in ("basalt-ampere", "basalt-ada") else "engine default",
+                        "eos_banned": BACKEND in ("basalt-ampere", "basalt-ada")}
     if BACKEND == "basalt-turing-tp2":
         sysinfo["sweep"].update({"tp2_spec": TP2_SPEC, "tp2_env": TP2_ENV, "exchange": "host ring (FNX_HOSTRING=1)",
                                  "turing_unlock": "turing_unlock.targets=" in Path("/proc/cmdline").read_text()})

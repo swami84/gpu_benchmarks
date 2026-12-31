@@ -24,8 +24,12 @@ CUDA13_LIB = "/usr/local/cuda-13.0/lib64"
 # (built with FNX_HOSTRING=1: the cards exchange through host memory, no NVLink/P2P needed) on an IQ4_NL GGUF.
 TURING_DIR = ROOT / "third_party" / "basalt-turing"
 TURING_MODEL_DIR = ROOT / "models" / "qwen4-turing"
+# Ada (sm_89): KurrynDev13/Basalt-Ada (the upstream Basalt-Ampere forks from), built with -DCMAKE_CUDA_ARCHITECTURES=89
+# in a git worktree of the basalt checkout (remote "ada"), so the hardware FP8 paths are compiled in
+BASALT_ADA_DIR = ROOT / "third_party" / "basalt-ada"
 BACKENDS = {
     "basalt-ampere": {"engine": "Basalt-Ampere", "dir": BASALT_DIR, "model": "Qwen4-35B-A3B MXFP8"},
+    "basalt-ada": {"engine": "Basalt-Ada", "dir": BASALT_ADA_DIR, "model": "Qwen4-35B-A3B MXFP8"},
     "basalt-turing-tp2": {"engine": "basalt-turing TP2", "dir": TURING_DIR,
                           "model": "Qwen4-35B-A3B UD-IQ4_NL (Q8_0 PLE)"},
 }
@@ -33,7 +37,9 @@ BACKENDS = {
 
 def backend_for(gpus: list[dict]) -> str:
     cc = min(float(g.get("compute_capability", "0")) for g in gpus)
-    return "basalt-turing-tp2" if cc < 8.0 else "basalt-ampere"
+    if cc < 8.0:
+        return "basalt-turing-tp2"
+    return "basalt-ada" if cc >= 8.9 else "basalt-ampere"
 
 
 def basalt_env() -> dict:

@@ -1,0 +1,29 @@
+diff --git a/src/models/qwen4exp/qwen4exp.cmake b/src/models/qwen4exp/qwen4exp.cmake
+index 868fad919..075491124 100644
+--- a/src/models/qwen4exp/qwen4exp.cmake
++++ b/src/models/qwen4exp/qwen4exp.cmake
+@@ -211,7 +211,7 @@ if(BASALT_TP2)
+   set_target_properties(tp2_grammar PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+   add_executable(basalt-tp2 ${_tp2_engine} ${_tp2_parts})
+   target_include_directories(basalt-tp2 PRIVATE ${_tp2}/src ${_tp2}/tools ${_tp2} ${CMAKE_SOURCE_DIR}/include ${CUDAToolkit_INCLUDE_DIRS})
+-  target_compile_definitions(basalt-tp2 PRIVATE FNX_NCARD=2 FNX_ARCH=75 FNX_27B=0 FNX_Q4LITE=1 FNX_HOSTRING=0
++  target_compile_definitions(basalt-tp2 PRIVATE FNX_NCARD=2 FNX_ARCH=75 FNX_27B=0 FNX_Q4LITE=1 FNX_HOSTRING=1
+                              FNX_PF_JOB=64 FNX_DF2=1 FNX_DIR="${_tp2}")
+   target_compile_options(basalt-tp2 PRIVATE
+     $<$<COMPILE_LANGUAGE:CUDA>:--use_fast_math>
+diff --git a/tools/convert/qwen4_split_native.py b/tools/convert/qwen4_split_native.py
+index 9640b983b..2f12a9b30 100644
+--- a/tools/convert/qwen4_split_native.py
++++ b/tools/convert/qwen4_split_native.py
+@@ -144,6 +144,11 @@ def main() -> int:
+             w.add_tensor(name, quant_2d(mat, Q.Q8_0), raw_dtype=Q.Q8_0)
+             return
+ 
++        if name.endswith("ple_conv1d.weight") and ttype == Q.F16:
++            # newer Unsloth GGUFs store this 4-tap conv as F16; the engine reads it as F32 (model.cpp f32_rows)
++            w.add_tensor(name, np.asarray(data).view(np.float16).astype(np.float32), raw_dtype=Q.F32)
++            return
++
+         w.add_tensor(name, data, raw_dtype=ttype)
+ 
+     ple_tensor = None

@@ -1,0 +1,9 @@
+test,src_gpu,dst_gpu,gpu_name,size_mb,gbps,link_gen,link_width
+p2p_via_host,0,1,NVIDIA GeForce RTX 2080 Ti,16,5.95,,
+p2p_via_host,0,1,NVIDIA GeForce RTX 2080 Ti,64,5.99,,
+p2p_via_host,0,1,NVIDIA GeForce RTX 2080 Ti,256,6.05,,
+p2p_via_host,0,1,NVIDIA GeForce RTX 2080 Ti,1024,5.97,,
+p2p_via_host,1,0,NVIDIA GeForce RTX 2080 Ti,16,5.76,,
+p2p_via_host,1,0,NVIDIA GeForce RTX 2080 Ti,64,6.09,,
+p2p_via_host,1,0,NVIDIA GeForce RTX 2080 Ti,256,6.08,,
+p2p_via_host,1,0,NVIDIA GeForce RTX 2080 Ti,1024,6.01,,

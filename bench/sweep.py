@@ -28,7 +28,8 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import BASALT_BIN, BASALT_DIR, MODEL, ROOT, RUNS, basalt_env, combo_id, system_info, write_json  # noqa: E402
+from common import (BASALT_BIN, BASALT_DIR, MODEL, ROOT, RUNS, TURING_DIR, TURING_MODEL_DIR, basalt_env,  # noqa: E402
+                    combo_id, system_info, write_json)
 from telemetry import Telemetry, summarize  # noqa: E402
 from organize import organize  # noqa: E402
 from idle import measure_idle, stats as idle_stats  # noqa: E402
@@ -42,9 +43,18 @@ URL = f"http://127.0.0.1:{PORT}"
 EOS_TEXT = "<|im_end|><|endoftext|>"
 DONE_RE = re.compile(r"done\s+pp=(\d+)/(\d+)c.*?(?:hit=([\d.]+)%)?\s*(?:pcie=([\d.]+)%)?\s*$")
 LOADED_RE = re.compile(r"loaded\s+([\d.]+)GiB\s+([\d.]+)s\s+(.*)$")
+BACKEND = "basalt-ampere"  # set in main() from the installed cards (common.backend_for)
+# basalt-turing TP2: MTP drafter depth + n-gram lookup for spec on, both 0 for spec off (the fork's defaults)
+TP2_SPEC = {"on": {"spec": 3, "lookup": 15}, "off": {"draft": "none", "spec": 1, "lookup": 0}}  # engine needs spec 1..15
+# engine settings from the fork's basalt_qwen4-tp2-nvlink-example.sh (IQ4_NL, context <= 700K: all experts in VRAM)
+TP2_ENV = {"FNX_EXPERT_RAM_GIB": "0", "FNX_PF_PASS": "4", "FNX_PF_HCSPLIT_F16": "1", "FNX_PFX_ATTN_I8": "1",
+           "FNX_MTP_EXPERTS": "q4_0", "FNX_L39_ZERO_HEADS": "1", "BASALT_TP2_GRAMMAR": "0"}
 
 
 def layouts(n_gpus: int) -> list[dict]:
+    if BACKEND == "basalt-turing-tp2":
+        # the TP2 engine shards every layer over exactly two identical sm_75 cards; it has no single-card mode
+        return [{"name": "2gpu-tp2", "gpu": "0,1", "mode": "tensor"}] if n_gpus >= 2 else []
     out = [{"name": f"gpu{i}", "gpu": str(i), "mode": None} for i in range(n_gpus)]
     if n_gpus >= 2:
         # MXFP8 packs run multi-GPU only in peer mode: split refuses MXFP8 experts, tensor needs an NVFP4 pack
@@ -67,20 +77,39 @@ class Server:
         self.layout, self.spec, self.log_path = layout, spec, log_path
         self.proc = None
 
-    def start(self, timeout_s=900) -> dict:
-        cmd = [str(BASALT_BIN / "basalt"), "serve", "--model", str(MODEL), "--gpu", self.layout["gpu"],
-               "--max-context", str(MAX_CONTEXT), "--kv", "int8", "--port", str(PORT)]
-        if self.layout["mode"]:
-            cmd += ["--gpu-mode", self.layout["mode"]]
+    def _tp2_cmd(self) -> tuple[list[str], dict, Path]:
+        cfg = TURING_MODEL_DIR / f"tp2_spec-{self.spec}.json"
+        write_json(cfg, {"version": 2, "engine": {
+            "native": str(TURING_MODEL_DIR / "split-native-iq4nl-q8ple.gguf"),
+            "mtp": str(TURING_MODEL_DIR / "mtp-bf16" / "rt-lr288-v2"),
+            "max-context": MAX_CONTEXT, **TP2_SPEC[self.spec], "conversation-cache-mib": 0},
+            "models": [{"model": str(TURING_MODEL_DIR / "tp2-meta.basalt"), "alias": "qwen4-35b-a3b-iq4nl-tp2",
+                        "gpu": [int(g) for g in self.layout["gpu"].split(",")], "gpu-mode": "tensor"}]})
+        cmd = [str(TURING_DIR / ".venv" / "bin" / "python"), "-m", "serve.server", "--engine-bin",
+               "tools/tp2_engine.py", "--config", str(cfg), "--host", "127.0.0.1", "--port", str(PORT)]
+        env = {**basalt_env(), "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": self.layout["gpu"], **TP2_ENV}
         if self.spec == "off":
-            cmd += ["--spec", "0"]
+            env["FNX_SPECULATE"] = "0"  # one row a window, no drafts
+        return cmd, env, TURING_DIR
+
+    def start(self, timeout_s=900) -> dict:
+        if BACKEND == "basalt-turing-tp2":
+            cmd, env, cwd = self._tp2_cmd()
+        else:
+            cmd = [str(BASALT_BIN / "basalt"), "serve", "--model", str(MODEL), "--gpu", self.layout["gpu"],
+                   "--max-context", str(MAX_CONTEXT), "--kv", "int8", "--port", str(PORT)]
+            if self.layout["mode"]:
+                cmd += ["--gpu-mode", self.layout["mode"]]
+            if self.spec == "off":
+                cmd += ["--spec", "0"]
+            env, cwd = basalt_env(), ROOT
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self.log = self.log_path.open("w")
         self.log.write("# " + " ".join(cmd) + "\n")
         self.log.flush()
         self.cmd = cmd
-        self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, env=basalt_env(),
-                                     cwd=str(ROOT), start_new_session=True)
+        self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, env=env,
+                                     cwd=str(cwd), start_new_session=True)
         t0 = time.time()
         while time.time() - t0 < timeout_s:
             if self.proc.poll() is not None:
@@ -135,13 +164,16 @@ class Prompter:
         start = self.rng.randrange(0, len(self.ids) - n)
         body = requests.post(URL + "/detokenize", json={"tokens": self.ids[start:start + n]}, timeout=120).json()
         body = body.get("content", body.get("text", ""))
-        return nonce + body + "\n\nContinue writing this document."
+        # the TP2 engine cannot ban EOS (no logit_bias), so ask for a long reply; decode_tokens records what came back
+        tail = " Write at least 800 words." if BACKEND == "basalt-turing-tp2" else ""
+        return nonce + body + "\n\nContinue writing this document." + tail
 
 
 def stream_chat(prompt: str, max_tokens: int, eos_ids: list[int], tel: Telemetry, phase: str) -> dict:
     payload = {"messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0,
-               "stream": True, "chat_template_kwargs": {"enable_thinking": False},
-               "logit_bias": {str(t): -100 for t in eos_ids}}
+               "stream": True, "chat_template_kwargs": {"enable_thinking": False}}
+    if BACKEND != "basalt-turing-tp2":
+        payload["logit_bias"] = {str(t): -100 for t in eos_ids}
     tel.phase = phase + "|prefill"
     m_pre = tel.mark()
     t0 = time.perf_counter()
@@ -246,21 +278,38 @@ def main():
     ap.add_argument("--idle-seconds", type=float, default=60, help="system idle sample at start (0 = skip)")
     ap.add_argument("--loaded-idle-seconds", type=float, default=30, help="idle sample with the model loaded, per layout")
     ap.add_argument("--tag", default="", help="suffix for the run folder")
+    ap.add_argument("--append", type=Path, metavar="SESSION",
+                    help="add layouts/spec settings to an existing runs/<combo>/<stamp> (skips idle + PCIe; "
+                         "replaces that session's rows and failures for the layouts run again)")
     args = ap.parse_args()
     os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
 
+    global BACKEND
     sysinfo = system_info()
     sysinfo["combo"] = combo_id(sysinfo["gpus"])
+    BACKEND = sysinfo["backend"]
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + (f"_{args.tag}" if args.tag else "")
-    run_dir = RUNS / sysinfo["combo"] / stamp
+    run_dir = args.append or RUNS / sysinfo["combo"] / stamp
     all_layouts = layouts(len(sysinfo["gpus"]))
     if args.layouts:
         want = args.layouts.split(",")
         all_layouts = [l for l in all_layouts if l["name"] in want]
     depths = [int(x) for x in args.depths.split(",")]
     sysinfo["sweep"] = {"layouts": [l["name"] for l in all_layouts], "spec": args.spec, "depths": depths,
-                        "decode_tokens": DECODE_TOKENS, "reps": args.reps, "kv": "int8", "max_context": MAX_CONTEXT}
-    write_json(run_dir / "system.json", sysinfo)
+                        "decode_tokens": DECODE_TOKENS, "reps": args.reps, "max_context": MAX_CONTEXT,
+                        "kv": "int8" if BACKEND == "basalt-ampere" else "engine default",
+                        "eos_banned": BACKEND == "basalt-ampere"}
+    if BACKEND == "basalt-turing-tp2":
+        sysinfo["sweep"].update({"tp2_spec": TP2_SPEC, "tp2_env": TP2_ENV, "exchange": "host ring (FNX_HOSTRING=1)",
+                                 "turing_unlock": "turing_unlock.targets=" in Path("/proc/cmdline").read_text()})
+    if args.append:
+        sysinfo = json.loads((run_dir / "system.json").read_text())
+        args.idle_seconds, args.skip_pcie = 0, True
+        if BACKEND == "basalt-turing-tp2":
+            sysinfo["sweep"]["tp2_spec"] = TP2_SPEC
+        write_json(run_dir / "system.json", sysinfo)
+    else:
+        write_json(run_dir / "system.json", sysinfo)
     print(f"combo {sysinfo['combo']}  ->  {run_dir}", flush=True)
 
     if args.idle_seconds > 0:
@@ -273,7 +322,10 @@ def main():
     text = corpus_text()
     sweep_csv = run_dir / "sweep.csv"
     header_written = False
-    rows_buf: list[dict] = []
+    redo = {(l["name"], sp) for l in all_layouts for sp in args.spec.split(",")}
+    keep = lambda r: (r.get("layout"), r.get("spec")) not in redo
+    rows_buf: list[dict] = [r for r in csv.DictReader(sweep_csv.open())
+                            if keep(r)] if args.append and sweep_csv.exists() else []
 
     def writer(row):
         nonlocal header_written
@@ -288,7 +340,13 @@ def main():
             w.writeheader()
             w.writerows(rows_buf)
 
-    layout_rows: list[dict] = []
+    lay_csv = run_dir / "layouts.csv"
+    layout_rows: list[dict] = [r for r in csv.DictReader(lay_csv.open())
+                               if keep(r)] if args.append and lay_csv.exists() else []
+    fail = run_dir / "failures.txt"
+    if args.append and fail.exists():
+        left = [l for l in fail.read_text().splitlines() if l.split(":")[0] not in {f"{a}_spec-{b}" for a, b in redo}]
+        fail.write_text("".join(x + "\n" for x in left)) if left else fail.unlink()
 
     def layout_writer(row):
         layout_rows.append(row)

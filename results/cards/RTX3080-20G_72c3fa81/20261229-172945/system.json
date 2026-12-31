@@ -7,7 +7,7 @@
   "cpu_threads": 128,
   "ram_total_gib": 503.5,
   "basalt_version": "v0.12.0-ampere.1",
-  "model": "Qwen4-35B-A3B-MXFP8.basalt",
+  "model": "Qwen4-35B-A3B MXFP8",
   "gpus": [
     {
       "index": 1,
@@ -47,6 +47,8 @@
     "kv": "int8",
     "max_context": 135000
   },
+  "backend": "basalt-ampere",
+  "engine": "Basalt-Ampere",
   "card_id": "RTX3080-20G_72c3fa81",
   "uuid": "GPU-72c3fa81-e368-2bf1-64d2-5ea1d247f4da",
   "session_combo": "2x_RTX3080-20G",

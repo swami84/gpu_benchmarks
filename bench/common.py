@@ -20,6 +20,21 @@ RESULTS = ROOT / "results"
 RUNS = ROOT / "runs"  # raw sessions (gitignored); bench/organize.py splits them into results/
 CUDA13_LIB = "/usr/local/cuda-13.0/lib64"
 
+# Turing (sm_75): Basalt-Ampere needs sm_80+, so 2x Turing cards run hicaonmb/basalt-turing's 2-card TP2 engine
+# (built with FNX_HOSTRING=1: the cards exchange through host memory, no NVLink/P2P needed) on an IQ4_NL GGUF.
+TURING_DIR = ROOT / "third_party" / "basalt-turing"
+TURING_MODEL_DIR = ROOT / "models" / "qwen4-turing"
+BACKENDS = {
+    "basalt-ampere": {"engine": "Basalt-Ampere", "dir": BASALT_DIR, "model": "Qwen4-35B-A3B MXFP8"},
+    "basalt-turing-tp2": {"engine": "basalt-turing TP2", "dir": TURING_DIR,
+                          "model": "Qwen4-35B-A3B UD-IQ4_NL (Q8_0 PLE)"},
+}
+
+
+def backend_for(gpus: list[dict]) -> str:
+    cc = min(float(g.get("compute_capability", "0")) for g in gpus)
+    return "basalt-turing-tp2" if cc < 8.0 else "basalt-ampere"
+
 
 def basalt_env() -> dict:
     env = os.environ.copy()
@@ -88,7 +103,7 @@ def combo_id(gpus: list[dict]) -> str:
     return "+".join(parts)
 
 
-def system_info() -> dict:
+def system_info(backend: str | None = None) -> dict:
     cpu_model = ""
     try:
         for line in Path("/proc/cpuinfo").read_text().splitlines():
@@ -97,8 +112,10 @@ def system_info() -> dict:
                 break
     except OSError:
         pass
+    gpus = gpu_inventory()
+    backend = backend or backend_for(gpus)
     try:
-        basalt_commit = subprocess.run(["git", "-C", str(BASALT_DIR), "describe", "--tags", "--always"],
+        basalt_commit = subprocess.run(["git", "-C", str(BACKENDS[backend]["dir"]), "describe", "--tags", "--always"],
                                        capture_output=True, text=True).stdout.strip()
     except OSError:
         basalt_commit = ""
@@ -110,9 +127,11 @@ def system_info() -> dict:
         "cpu_cores": psutil.cpu_count(logical=False),
         "cpu_threads": psutil.cpu_count(logical=True),
         "ram_total_gib": round(psutil.virtual_memory().total / 2**30, 1),
+        "backend": backend,
+        "engine": BACKENDS[backend]["engine"],
         "basalt_version": basalt_commit,
-        "model": MODEL.name,
-        "gpus": gpu_inventory(),
+        "model": BACKENDS[backend]["model"],
+        "gpus": gpus,
     }
 
 

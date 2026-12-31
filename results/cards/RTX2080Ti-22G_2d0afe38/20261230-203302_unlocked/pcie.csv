@@ -1,0 +1,21 @@
+test,src_gpu,dst_gpu,gpu_name,size_mb,gbps,link_gen,link_width
+h2d_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,16,13.04,3.0,16.0
+d2h_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,16,13.5,3.0,16.0
+h2d_pageable,0,0,NVIDIA GeForce RTX 2080 Ti,16,10.0,3.0,16.0
+d2h_pageable,0,0,NVIDIA GeForce RTX 2080 Ti,16,6.29,3.0,16.0
+bidir_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,16,23.38,,
+h2d_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,64,13.03,3.0,16.0
+d2h_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,64,13.5,3.0,16.0
+h2d_pageable,0,0,NVIDIA GeForce RTX 2080 Ti,64,9.97,3.0,16.0
+d2h_pageable,0,0,NVIDIA GeForce RTX 2080 Ti,64,5.17,3.0,16.0
+bidir_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,64,23.47,,
+h2d_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,256,13.06,3.0,16.0
+d2h_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,256,13.52,3.0,16.0
+h2d_pageable,0,0,NVIDIA GeForce RTX 2080 Ti,256,10.18,3.0,16.0
+d2h_pageable,0,0,NVIDIA GeForce RTX 2080 Ti,256,6.11,3.0,16.0
+bidir_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,256,23.35,,
+h2d_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,1024,13.06,3.0,16.0
+d2h_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,1024,13.52,3.0,16.0
+h2d_pageable,0,0,NVIDIA GeForce RTX 2080 Ti,1024,10.21,3.0,16.0
+d2h_pageable,0,0,NVIDIA GeForce RTX 2080 Ti,1024,6.77,3.0,16.0
+bidir_pinned,0,0,NVIDIA GeForce RTX 2080 Ti,1024,22.93,,

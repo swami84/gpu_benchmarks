@@ -26,7 +26,7 @@ from common import RESULTS  # noqa: E402
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 INK, INK2, GRID, SURFACE = "#191919", "#666666", "#e6e6e6", "#ffffff"
 BLUE_DARK, BLUE_LIGHT = "#1757ac", "#84b9f3"  # sequential blue steps: GPU0 / GPU1 identity in per-GPU bars
-LAYOUT_ORDER = ["gpu0", "gpu1", "gpu2", "gpu3", "2gpu-peer", "2gpu-split", "2gpu-tensor"]
+LAYOUT_ORDER = ["gpu0", "gpu1", "gpu2", "gpu3", "2gpu-peer", "2gpu-split", "2gpu-tensor", "2gpu-tp2"]
 SPEC_STYLE = {"off": dict(linestyle="-", marker="o"), "on": dict(linestyle="--", marker="s")}
 
 plt.rcParams.update({
@@ -499,7 +499,7 @@ def plot_run(run: Path) -> pd.DataFrame | None:
     plots.mkdir(exist_ok=True)
     gnames = ", ".join(f"GPU{g['index']} {g['name'].replace('NVIDIA GeForce ', '')} {round(g['vram_total_mib']/1024)}GB"
                        for g in sysinfo["gpus"])
-    title = f"{unit}  ·  Qwen4-35B-A3B MXFP8  ·  {gnames}"
+    title = f"{unit}  ·  {sysinfo.get('model', 'Qwen4-35B-A3B MXFP8')}  ·  {gnames}"
     gpus = [g["index"] for g in sysinfo["gpus"]]
     a.to_csv(run / "sweep_summary.csv", index=False)
     throughput(a, title, plots / "throughput.png")
@@ -589,9 +589,13 @@ def card_row(run: Path, a: pd.DataFrame | None) -> dict:
     if idle.exists():
         r = pd.read_csv(idle).iloc[0]
         row.update({f"idle_{s}": r.get(f"{s}_mean") for s in sensors})
-    tel = run / f"telemetry_gpu{i}_spec-off.csv"
-    if tel.exists():
-        t = pd.read_csv(tel)
+    tels = [run / f"telemetry_gpu{i}_spec-off.csv"]
+    if not tels[0].exists():  # no single-card mode (e.g. Turing TP2): this card's samples from the multi-GPU run
+        tels = sorted((RESULTS / "combos" / info.get("session_combo", "") / run.name).glob("telemetry_*_spec-off.csv"))
+        row["load_from"] = ",".join(f.stem.split("_")[1] for f in tels)
+    frames = [pd.read_csv(f) for f in tels if f.exists()]
+    if frames:
+        t = pd.concat(frames)
         t = t[(t.gpu == i) & t.phase.fillna("").str.contains(r"\|(?:prefill|decode)$")]
         row.update({f"load_{s}": t[s].mean() for s in sensors})
     if a is not None:
@@ -623,6 +627,9 @@ def combo_row(run: Path, a: pd.DataFrame | None) -> dict | None:
     off = best.get("off", pd.DataFrame(columns=["depth_target"]))
     on = best.get("on", pd.DataFrame(columns=["depth_target"]))
     return {"combo": f"[{info['combo']}](results/combos/{info['combo']})", "cards": ", ".join(info.get("cards", [])),
+            "engine": f"{info.get('engine', 'Basalt-Ampere')} · {info.get('model', 'Qwen4-35B-A3B MXFP8').replace('Qwen4-35B-A3B ', '')}"
+                      + ("".join(x for x, on in [(" · host ring", "exchange" in info.get("sweep", {})),
+                                                  (", FP16 unlocked", info.get("sweep", {}).get("turing_unlock"))] if on)),
             "run": run.name,
             "layout": off.layout.iloc[0] if len(off) else "", "prefill": _fmt_series(off, "prefill_tps", k=True),
             "decode": _fmt_series(off, "decode_tps"), "decode_spec": _fmt_series(on, "decode_tps")}
@@ -634,19 +641,22 @@ def update_readme(cards: list[dict], combos: list[dict]):
     lines = []
     for r in cards:
         pcie = f"{r.get('pcie_link', '–')} · {r.get('pcie_h2d_gbps', '–')} GB/s"
+        load_note = f" ({r['load_from']})" if r.get("load_from") else ""
         lines.append(f"| [{r['name']}](results/cards/{r['card']}) | `{r['uuid']}` | {r['vram_gib']} GB | {pcie} | "
                      f"{_temps([r.get('idle_temp_core_c'), r.get('idle_temp_hotspot_c'), r.get('idle_temp_vram_c')])} | "
-                     f"{_temps([r.get('load_temp_core_c'), r.get('load_temp_hotspot_c'), r.get('load_temp_vram_c')])} | "
+                     f"{_temps([r.get('load_temp_core_c'), r.get('load_temp_hotspot_c'), r.get('load_temp_vram_c')])}{load_note} | "
                      f"{r.get('prefill', '–')} | {r.get('decode', '–')} | {r.get('decode_spec', '–')} |")
     md = hdr + "\n".join(lines) + "\n"
     md += ("\nTemps are core / hotspot / VRAM junction. Idle = no engine loaded, after temps settle. "
-           "Load = mean over prefill + decode, single card, spec off.\n"
+           "Load = mean over prefill + decode, single card, spec off "
+           "(a layout name in brackets: the card has no single-card mode, so its share of that multi-GPU run).\n"
            "Throughput is at 4K / 16K / 64K / 128K context, single card. PCIe H2D = pinned host→GPU copy, 1 GiB.\n"
            "Full rows: [results/cards.csv](results/cards.csv).\n")
     if combos:
         md += ("\n**Multi-GPU combinations** (best layout by decode speed):\n\n"
-               "| Combo | Cards | Layout | Prefill t/s | Decode t/s | Decode t/s, spec on |\n|---|---|---|---|---|---|\n")
-        md += "\n".join(f"| {c['combo']} | {c['cards']} | `{c['layout']}` | {c['prefill']} | {c['decode']} | "
+               "| Combo | Cards | Engine · quant | Layout | Prefill t/s | Decode t/s | Decode t/s, spec on |\n"
+               "|---|---|---|---|---|---|---|\n")
+        md += "\n".join(f"| {c['combo']} | {c['cards']} | {c['engine']} | `{c['layout']}` | {c['prefill']} | {c['decode']} | "
                         f"{c['decode_spec']} |" for c in combos) + "\n"
     text = README.read_text()
     block = f"{TABLE_START}\n{md}{TABLE_END}"

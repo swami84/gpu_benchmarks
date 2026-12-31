@@ -124,8 +124,8 @@ class Telemetry:
                 "fan_pct": q(pynvml.nvmlDeviceGetFanSpeed),
                 "throttle_reasons": q(pynvml.nvmlDeviceGetCurrentClocksEventReasons, default=0),
                 "temp_core_c": tmp.get("core", q(pynvml.nvmlDeviceGetTemperature, pynvml.NVML_TEMPERATURE_GPU)),
-                "temp_hotspot_c": tmp.get("junction"),
-                "temp_vram_c": tmp.get("vram"),
+                "temp_hotspot_c": tmp.get("junction") or None,  # gputemps reports 0 when a card has no such sensor
+                "temp_vram_c": tmp.get("vram") or None,
                 "cpu_pct": cpu, "engine_cpu_pct": round(ecpu, 1),
                 "ram_used_gib": round((vm.total - vm.available) / 2**30, 2), "engine_rss_gib": round(erss, 2),
             })

@@ -1,5 +1,7 @@
 card,name,uuid,vram_gib,run,pcie_link,pcie_h2d_gbps,idle_temp_core_c,idle_temp_hotspot_c,idle_temp_vram_c,gpuburn_tflops,gpuburn_power_w,load_from,load_temp_core_c,load_temp_hotspot_c,load_temp_vram_c,prefill,decode,decode_spec,prefill_tps_4k,decode_tps_4k,decode_spec_tps_4k,prefill_tps_16k,decode_tps_16k,decode_spec_tps_16k,prefill_tps_64k,decode_tps_64k,decode_spec_tps_64k,prefill_tps_128k,decode_tps_128k,decode_spec_tps_128k
 RTX2080Ti-22G_2d0afe38,GeForce RTX 2080 Ti,GPU-2d0afe38-0915-94c4-bf77-990435f03c11,22,20261230-203302_unlocked,Gen3 x16,13.1,24.0,36.9,,13.1,244,2gpu-tp2,55.669039145907476,69.58718861209964,,,,,,,,,,,,,,,,
+RTX2080Ti-22G_364c280d,GeForce RTX 2080 Ti,GPU-364c280d-7b6b-5518-cc7b-4a98b22a3af0,22,20270101-115948_burn,,,32.6,47.7,,10.0,239,gpu-burn,62.3,76.9,,,,,,,,,,,,,,,,
+RTX2080Ti-22G_75b04181,GeForce RTX 2080 Ti,GPU-75b04181-82eb-e4ab-11bd-2e52f9e81ec2,22,20270101-115948_burn,,,27.0,40.8,,12.9,245,gpu-burn,66.1,80.7,,,,,,,,,,,,,,,,
 RTX2080Ti-22G_765a4ad3,GeForce RTX 2080 Ti,GPU-765a4ad3-dba5-7441-bb4a-ba7061cd5fbe,22,20261230-203302_unlocked,Gen3 x16,13.1,37.0,50.0,,10.3,243,2gpu-tp2,65.14285714285714,79.63571428571429,,,,,,,,,,,,,,,,
 RTX2080Ti-22G_7ab2a0c6,GeForce RTX 2080 Ti,GPU-7ab2a0c6-97f7-700b-6c8a-d009156b016a,22,20270101-110620_burn,,,29.2,46.5,,12.8,242,gpu-burn,66.0,85.5,,,,,,,,,,,,,,,,
 RTX2080Ti-22G_80b16acb,GeForce RTX 2080 Ti,GPU-80b16acb-4fd1-6a6c-e960-b5acea27747b,22,20270101-110620_burn,,,37.1,50.7,,13.0,248,gpu-burn,71.0,84.7,,,,,,,,,,,,,,,,

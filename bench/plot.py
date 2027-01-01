@@ -636,7 +636,7 @@ def combo_row(run: Path, a: pd.DataFrame | None) -> dict | None:
         best[spec] = d[d.layout == lay]
     off = best.get("off", pd.DataFrame(columns=["depth_target"]))
     on = best.get("on", pd.DataFrame(columns=["depth_target"]))
-    return {"combo": f"[{info['combo']}](results/combos/{info['combo']})", "cards": ", ".join(info.get("cards", [])),
+    return {"combo": f"[{info['combo']}](results/combos/{info['combo']})", "cards": ", ".join(f"`…{g['uuid'][-6:]}`" for g in info.get("gpus", [])) or ", ".join(info.get("cards", [])),
             "engine": f"{info.get('engine', 'Basalt-Ampere')} · {info.get('model', 'Qwen4-35B-A3B MXFP8').replace('Qwen4-35B-A3B ', '')}"
                       + ("".join(x for x, on in [(" · host ring", "exchange" in info.get("sweep", {})),
                                                   (", FP16 unlocked", info.get("sweep", {}).get("turing_unlock"))] if on)),
@@ -645,21 +645,29 @@ def combo_row(run: Path, a: pd.DataFrame | None) -> dict | None:
             "decode": _fmt_series(off, "decode_tps"), "decode_spec": _fmt_series(on, "decode_tps")}
 
 
+def _date(stamp: str) -> str:
+    """Run folder stamp (YYYYMMDD-HHMMSS[_tag]) to YYYY-MM-DD."""
+    return f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}" if stamp[:8].isdigit() else "–"
+
+
 def update_readme(cards: list[dict], combos: list[dict]):
-    hdr = ("| Card | UUID (serial) | VRAM | PCIe link · H2D | Idle temp °C | Load temp °C | gpu-burn FP32 | "
-           "Prefill t/s | Decode t/s | Decode t/s, spec on |\n|---|---|---|---|---|---|---|---|---|---|\n")
+    hdr = ("| Card | UUID | Tested | VRAM | PCIe link · H2D | Idle temp °C | Load temp °C | gpu-burn FP32 | "
+           "Prefill t/s | Decode t/s | Decode t/s, spec on |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
     lines = []
     for r in cards:
         pcie = f"{r['pcie_link']} · {r.get('pcie_h2d_gbps', '–')} GB/s" if pd.notna(r.get("pcie_link")) else "–"
         load_note = f" ({r['load_from']})" if r.get("load_from") else ""
         burn = (f"{r['gpuburn_tflops']:.1f} TFLOPS · {r['gpuburn_power_w']} W"
                 if pd.notna(r.get("gpuburn_tflops")) else "–")
-        lines.append(f"| [{r['name']}](results/cards/{r['card']}) | `{r['uuid']}` | {r['vram_gib']} GB | {pcie} | "
+        lines.append(f"| [{r['name']}](results/cards/{r['card']}) | `…{r['uuid'][-6:]}` | {_date(r['run'])} | "
+                     f"{r['vram_gib']} GB | {pcie} | "
                      f"{_temps([r.get('idle_temp_core_c'), r.get('idle_temp_hotspot_c'), r.get('idle_temp_vram_c')])} | "
                      f"{_temps([r.get('load_temp_core_c'), r.get('load_temp_hotspot_c'), r.get('load_temp_vram_c')])}{load_note} | {burn} | "
                      f"{r.get('prefill', '–')} | {r.get('decode', '–')} | {r.get('decode_spec', '–')} |")
     md = hdr + "\n".join(lines) + "\n"
-    md += ("\nTemps are core / hotspot / VRAM junction. Idle = no engine loaded, after temps settle. "
+    md += ("\nUUID = last 6 hex digits of the NVIDIA GPU UUID (full UUID in [results/cards.csv](results/cards.csv) and each "
+           "run's system.json). Tested = date of the run shown.\n"
+           "Temps are core / hotspot / VRAM junction. Idle = no engine loaded, after temps settle. "
            "Load = mean over prefill + decode, single card, spec off "
            "(a layout name in brackets: the card has no single-card mode, so its share of that multi-GPU run; "
            "(gpu-burn): no inference run, gpu-burn steady temps instead).\n"
@@ -669,9 +677,9 @@ def update_readme(cards: list[dict], combos: list[dict]):
            "Full rows: [results/cards.csv](results/cards.csv).\n")
     if combos:
         md += ("\n**Multi-GPU combinations** (best layout by decode speed):\n\n"
-               "| Combo | Cards | Engine · quant | Layout | Prefill t/s | Decode t/s | Decode t/s, spec on |\n"
-               "|---|---|---|---|---|---|---|\n")
-        md += "\n".join(f"| {c['combo']} | {c['cards']} | {c['engine']} | `{c['layout']}` | {c['prefill']} | {c['decode']} | "
+               "| Combo | Cards | Tested | Engine · quant | Layout | Prefill t/s | Decode t/s | Decode t/s, spec on |\n"
+               "|---|---|---|---|---|---|---|---|\n")
+        md += "\n".join(f"| {c['combo']} | {c['cards']} | {_date(c['run'])} | {c['engine']} | `{c['layout']}` | {c['prefill']} | {c['decode']} | "
                         f"{c['decode_spec']} |" for c in combos) + "\n"
     text = README.read_text()
     block = f"{TABLE_START}\n{md}{TABLE_END}"

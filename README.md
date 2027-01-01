@@ -29,6 +29,8 @@ NVIDIA driver 580 (CUDA 13.0) · all cards on PCIe 4.0 x16 CPU lanes
 | [GeForce RTX 3080](results/cards/RTX3080-20G_56cce3af) | `…6b2465` | 2026-12-29 | 20 GB | Gen4 x16 · 23.1 GB/s | 24 / 33 / 34 | 56 / 67 / 63 | 21.7 TFLOPS · 318 W | 1.7K / 2.4K / 2.5K / 2.5K | 100 / 96 / 87 / 84 | 161 / 182 / 142 / 152 |
 | [GeForce RTX 3080](results/cards/RTX3080-20G_72c3fa81) | `…47f4da` | 2026-12-29 | 20 GB | Gen4 x16 · 21.9 GB/s | 33 / 43 / 42 | 65 / 75 / 72 | 20.9 TFLOPS · 318 W | 1.8K / 2.4K / 2.5K / 2.5K | 93 / 95 / 84 / 81 | 174 / 155 / 125 / 142 |
 | [GeForce RTX 3080](results/cards/RTX3080-20G_8e58f6db) | `…cd7806` | 2027-01-01 | 20 GB | – | 22 / 32 / 32 | 63 / 72 / 78 (gpu-burn) | 21.8 TFLOPS · 318 W | – | – | – |
+| [GeForce RTX 4080](results/cards/RTX4080-32G_0beaad54) | `…837590` | 2027-01-01 | 32 GB | – | 35 / 42 / 41 | 66 / 80 / 66 (gpu-burn) | 33.3 TFLOPS · 317 W | – | – | – |
+| [GeForce RTX 4080](results/cards/RTX4080-32G_3d85ee8a) | `…c6666e` | 2027-01-01 | 32 GB | – | 31 / 39 / 41 | 63 / 74 / 68 (gpu-burn) | 32.0 TFLOPS · 318 W | – | – | – |
 | [GeForce RTX 4080](results/cards/RTX4080-32G_61911054) | `…d00fbc` | 2026-12-31 | 32 GB | Gen4 x16 · 19.0 GB/s | 31 / 39 / 38 | 54 / 62 / 56 | 30.4 TFLOPS · 319 W | 7.8K / 9.4K / 9.9K / 9.6K | 118 / 114 / 102 / 99 | 317 / 215 / 157 / 197 |
 | [GeForce RTX 4080](results/cards/RTX4080-32G_d1f19613) | `…27cb06` | 2026-12-31 | 32 GB | Gen4 x16 · 21.1 GB/s | 24 / 30 / 26 | 47 / 54 / 49 | 33.5 TFLOPS · 316 W | 8.1K / 9.4K / 10.1K / 9.8K | 122 / 119 / 106 / 103 | 324 / 248 / 159 / 223 |
 

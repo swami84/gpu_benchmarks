@@ -1,0 +1,42 @@
+{
+  "timestamp": "2027-01-01T09:29:54",
+  "hostname": "swami-desktop",
+  "kernel": "6.8.0-163-generic",
+  "cpu_model": "AMD EPYC 7C13 64-Core Processor",
+  "cpu_cores": 64,
+  "cpu_threads": 128,
+  "ram_total_gib": 503.5,
+  "backend": "basalt-ada",
+  "engine": "Basalt-Ada",
+  "basalt_version": "v0.12.0-ada.3",
+  "model": "Qwen4-35B-A3B MXFP8",
+  "gpus": [
+    {
+      "index": 1,
+      "name": "NVIDIA GeForce RTX 4080",
+      "uuid": "GPU-3d85ee8a-b8cb-a7bf-c21b-47f70cc6666e",
+      "pci_bus_id": "00000000:C1:00.0",
+      "vram_total_mib": 32760,
+      "vram_used_idle_mib": 2280,
+      "vbios": "95.03.33.40.5E",
+      "pcie_gen_max": 4,
+      "pcie_width_max": 16,
+      "power_limit_w": 320.0,
+      "sm_clock_max_mhz": 3105,
+      "mem_clock_max_mhz": 11201,
+      "display_active": true,
+      "compute_capability": "8.9",
+      "driver": "580.196.11",
+      "card_id": "RTX4080-32G_3d85ee8a"
+    }
+  ],
+  "combo": "2x_RTX4080-32G",
+  "card_id": "RTX4080-32G_3d85ee8a",
+  "uuid": "GPU-3d85ee8a-b8cb-a7bf-c21b-47f70cc6666e",
+  "session_combo": "2x_RTX4080-32G",
+  "session_gpu_index": 1,
+  "session_cards": [
+    "RTX4080-32G_0beaad54",
+    "RTX4080-32G_3d85ee8a"
+  ]
+}

@@ -589,6 +589,12 @@ def card_row(run: Path, a: pd.DataFrame | None) -> dict:
     if idle.exists():
         r = pd.read_csv(idle).iloc[0]
         row.update({f"idle_{s}": r.get(f"{s}_mean") for s in sensors})
+    stress = run / "stress.csv"
+    if stress.exists():  # gpu-burn with this card alone: steady FP32 throughput and power (last 60 s)
+        st = pd.read_csv(stress).dropna(subset=["gflops_steady"])
+        if not st.empty:
+            row["gpuburn_tflops"] = round(float(st.gflops_steady.iloc[0]) / 1000, 1)
+            row["gpuburn_power_w"] = round(float(st.power_steady_w.iloc[0]))
     tels = [run / f"telemetry_gpu{i}_spec-off.csv"]
     if not tels[0].exists():  # no single-card mode (e.g. Turing TP2): this card's samples from the multi-GPU run
         tels = sorted((RESULTS / "combos" / info.get("session_combo", "") / run.name).glob("telemetry_*_spec-off.csv"))
@@ -636,20 +642,24 @@ def combo_row(run: Path, a: pd.DataFrame | None) -> dict | None:
 
 
 def update_readme(cards: list[dict], combos: list[dict]):
-    hdr = ("| Card | UUID (serial) | VRAM | PCIe link · H2D | Idle temp °C | Load temp °C | "
-           "Prefill t/s | Decode t/s | Decode t/s, spec on |\n|---|---|---|---|---|---|---|---|---|\n")
+    hdr = ("| Card | UUID (serial) | VRAM | PCIe link · H2D | Idle temp °C | Load temp °C | gpu-burn FP32 | "
+           "Prefill t/s | Decode t/s | Decode t/s, spec on |\n|---|---|---|---|---|---|---|---|---|---|\n")
     lines = []
     for r in cards:
         pcie = f"{r.get('pcie_link', '–')} · {r.get('pcie_h2d_gbps', '–')} GB/s"
         load_note = f" ({r['load_from']})" if r.get("load_from") else ""
+        burn = (f"{r['gpuburn_tflops']:.1f} TFLOPS · {r['gpuburn_power_w']} W"
+                if pd.notna(r.get("gpuburn_tflops")) else "–")
         lines.append(f"| [{r['name']}](results/cards/{r['card']}) | `{r['uuid']}` | {r['vram_gib']} GB | {pcie} | "
                      f"{_temps([r.get('idle_temp_core_c'), r.get('idle_temp_hotspot_c'), r.get('idle_temp_vram_c')])} | "
-                     f"{_temps([r.get('load_temp_core_c'), r.get('load_temp_hotspot_c'), r.get('load_temp_vram_c')])}{load_note} | "
+                     f"{_temps([r.get('load_temp_core_c'), r.get('load_temp_hotspot_c'), r.get('load_temp_vram_c')])}{load_note} | {burn} | "
                      f"{r.get('prefill', '–')} | {r.get('decode', '–')} | {r.get('decode_spec', '–')} |")
     md = hdr + "\n".join(lines) + "\n"
     md += ("\nTemps are core / hotspot / VRAM junction. Idle = no engine loaded, after temps settle. "
            "Load = mean over prefill + decode, single card, spec off "
            "(a layout name in brackets: the card has no single-card mode, so its share of that multi-GPU run).\n"
+           "gpu-burn FP32 = steady SGEMM throughput and power over the last 60 s of a 5 min run, card alone "
+           "(FP32 CUDA cores, not tensor cores; every card ran at its power limit).\n"
            "Throughput is at 4K / 16K / 64K / 128K context, single card. PCIe H2D = pinned host→GPU copy, 1 GiB.\n"
            "Full rows: [results/cards.csv](results/cards.csv).\n")
     if combos:

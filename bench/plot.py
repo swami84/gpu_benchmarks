@@ -604,6 +604,10 @@ def card_row(run: Path, a: pd.DataFrame | None) -> dict:
         t = pd.concat(frames)
         t = t[(t.gpu == i) & t.phase.fillna("").str.contains(r"\|(?:prefill|decode)$")]
         row.update({f"load_{s}": t[s].mean() for s in sensors})
+    elif stress.exists() and "gpuburn_tflops" in row:  # stress-only session: gpu-burn steady temps instead
+        st = pd.read_csv(stress).dropna(subset=["gflops_steady"]).iloc[0]
+        row.update({f"load_{s}": st.get(s[:-2] + "_steady_c") for s in sensors})
+        row["load_from"] = "gpu-burn"
     if a is not None:
         d = a[(a.layout == f"gpu{i}") & (a.spec == "off")]
         don = a[(a.layout == f"gpu{i}") & (a.spec == "on")]
@@ -646,7 +650,7 @@ def update_readme(cards: list[dict], combos: list[dict]):
            "Prefill t/s | Decode t/s | Decode t/s, spec on |\n|---|---|---|---|---|---|---|---|---|---|\n")
     lines = []
     for r in cards:
-        pcie = f"{r.get('pcie_link', '–')} · {r.get('pcie_h2d_gbps', '–')} GB/s"
+        pcie = f"{r['pcie_link']} · {r.get('pcie_h2d_gbps', '–')} GB/s" if pd.notna(r.get("pcie_link")) else "–"
         load_note = f" ({r['load_from']})" if r.get("load_from") else ""
         burn = (f"{r['gpuburn_tflops']:.1f} TFLOPS · {r['gpuburn_power_w']} W"
                 if pd.notna(r.get("gpuburn_tflops")) else "–")
@@ -657,7 +661,8 @@ def update_readme(cards: list[dict], combos: list[dict]):
     md = hdr + "\n".join(lines) + "\n"
     md += ("\nTemps are core / hotspot / VRAM junction. Idle = no engine loaded, after temps settle. "
            "Load = mean over prefill + decode, single card, spec off "
-           "(a layout name in brackets: the card has no single-card mode, so its share of that multi-GPU run).\n"
+           "(a layout name in brackets: the card has no single-card mode, so its share of that multi-GPU run; "
+           "(gpu-burn): no inference run, gpu-burn steady temps instead).\n"
            "gpu-burn FP32 = steady SGEMM throughput and power over the last 60 s of a 5 min run, card alone "
            "(FP32 CUDA cores, not tensor cores; every card ran at its power limit).\n"
            "Throughput is at 4K / 16K / 64K / 128K context, single card. PCIe H2D = pinned host→GPU copy, 1 GiB.\n"
@@ -691,10 +696,14 @@ def main():
         base = RESULTS / kind
         for unit_dir in sorted(p for p in base.iterdir() if p.is_dir()) if base.exists() else []:
             runs = sorted(p for p in unit_dir.iterdir() if (p / "system.json").exists())
+            # the latest run with a sweep feeds the summary and README (a stress-only session, e.g. a new pair of an
+            # already-tested model, must not hide the pair's throughput); with no sweep at all, the latest run
+            swept = [p for p in runs if (p / "sweep.csv").exists()]
+            ref = swept[-1] if swept else runs[-1] if runs else None
             for run in runs:
                 a = plot_run(run)
-                if run != runs[-1]:
-                    continue  # latest run per card / combo feeds the summary and README
+                if run != ref:
+                    continue
                 if a is not None:
                     a = a.copy()
                     a.insert(0, "unit", unit_dir.name)

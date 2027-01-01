@@ -1,0 +1,56 @@
+{
+  "timestamp": "2027-01-01T07:49:24",
+  "hostname": "swami-desktop",
+  "kernel": "6.8.0-163-generic",
+  "cpu_model": "AMD EPYC 7C13 64-Core Processor",
+  "cpu_cores": 64,
+  "cpu_threads": 128,
+  "ram_total_gib": 503.5,
+  "backend": "basalt-ampere",
+  "engine": "Basalt-Ampere",
+  "basalt_version": "v0.12.0-ampere.1",
+  "model": "Qwen4-35B-A3B MXFP8",
+  "gpus": [
+    {
+      "index": 0,
+      "name": "NVIDIA GeForce RTX 3080",
+      "uuid": "GPU-8e58f6db-54bd-7aee-df58-990d7ecd7806",
+      "pci_bus_id": "00000000:81:00.0",
+      "vram_total_mib": 20480,
+      "vram_used_idle_mib": 453,
+      "vbios": "94.02.27.00.14",
+      "pcie_gen_max": 4,
+      "pcie_width_max": 16,
+      "power_limit_w": 320.0,
+      "sm_clock_max_mhz": 2100,
+      "mem_clock_max_mhz": 9501,
+      "display_active": false,
+      "compute_capability": "8.6",
+      "driver": "580.196.11",
+      "card_id": "RTX3080-20G_8e58f6db"
+    },
+    {
+      "index": 1,
+      "name": "NVIDIA GeForce RTX 3080",
+      "uuid": "GPU-34976464-6b2f-8ede-4a45-6064f978bfc9",
+      "pci_bus_id": "00000000:C1:00.0",
+      "vram_total_mib": 20480,
+      "vram_used_idle_mib": 2615,
+      "vbios": "94.02.27.00.14",
+      "pcie_gen_max": 4,
+      "pcie_width_max": 16,
+      "power_limit_w": 320.0,
+      "sm_clock_max_mhz": 2100,
+      "mem_clock_max_mhz": 9501,
+      "display_active": true,
+      "compute_capability": "8.6",
+      "driver": "580.196.11",
+      "card_id": "RTX3080-20G_34976464"
+    }
+  ],
+  "combo": "2x_RTX3080-20G",
+  "cards": [
+    "RTX3080-20G_8e58f6db",
+    "RTX3080-20G_34976464"
+  ]
+}

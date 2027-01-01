@@ -25,12 +25,14 @@ NVIDIA driver 580 (CUDA 13.0) · all cards on PCIe 4.0 x16 CPU lanes
 |---|---|---|---|---|---|---|---|---|---|
 | [GeForce RTX 2080 Ti](results/cards/RTX2080Ti-22G_2d0afe38) | `GPU-2d0afe38-0915-94c4-bf77-990435f03c11` | 22 GB | Gen3 x16 · 13.1 GB/s | 24 / 37 / – | 56 / 70 / – (2gpu-tp2) | 13.1 TFLOPS · 244 W | – | – | – |
 | [GeForce RTX 2080 Ti](results/cards/RTX2080Ti-22G_765a4ad3) | `GPU-765a4ad3-dba5-7441-bb4a-ba7061cd5fbe` | 22 GB | Gen3 x16 · 13.1 GB/s | 37 / 50 / – | 65 / 80 / – (2gpu-tp2) | 10.3 TFLOPS · 243 W | – | – | – |
+| [GeForce RTX 3080](results/cards/RTX3080-20G_34976464) | `GPU-34976464-6b2f-8ede-4a45-6064f978bfc9` | 20 GB | – | 44 / 55 / 56 | 65 / 75 / 78 (gpu-burn) | 20.2 TFLOPS · 317 W | – | – | – |
 | [GeForce RTX 3080](results/cards/RTX3080-20G_56cce3af) | `GPU-56cce3af-4af9-a44f-d444-5dca8e6b2465` | 20 GB | Gen4 x16 · 23.1 GB/s | 24 / 33 / 34 | 56 / 67 / 63 | 21.7 TFLOPS · 318 W | 1.7K / 2.4K / 2.5K / 2.5K | 100 / 96 / 87 / 84 | 161 / 182 / 142 / 152 |
 | [GeForce RTX 3080](results/cards/RTX3080-20G_72c3fa81) | `GPU-72c3fa81-e368-2bf1-64d2-5ea1d247f4da` | 20 GB | Gen4 x16 · 21.9 GB/s | 33 / 43 / 42 | 65 / 75 / 72 | 20.9 TFLOPS · 318 W | 1.8K / 2.4K / 2.5K / 2.5K | 93 / 95 / 84 / 81 | 174 / 155 / 125 / 142 |
+| [GeForce RTX 3080](results/cards/RTX3080-20G_8e58f6db) | `GPU-8e58f6db-54bd-7aee-df58-990d7ecd7806` | 20 GB | – | 22 / 32 / 32 | 63 / 72 / 78 (gpu-burn) | 21.8 TFLOPS · 318 W | – | – | – |
 | [GeForce RTX 4080](results/cards/RTX4080-32G_61911054) | `GPU-61911054-1bfa-0030-ab4e-8739b3d00fbc` | 32 GB | Gen4 x16 · 19.0 GB/s | 31 / 39 / 38 | 54 / 62 / 56 | 30.4 TFLOPS · 319 W | 7.8K / 9.4K / 9.9K / 9.6K | 118 / 114 / 102 / 99 | 317 / 215 / 157 / 197 |
 | [GeForce RTX 4080](results/cards/RTX4080-32G_d1f19613) | `GPU-d1f19613-e58a-0af1-38cc-aa21d727cb06` | 32 GB | Gen4 x16 · 21.1 GB/s | 24 / 30 / 26 | 47 / 54 / 49 | 33.5 TFLOPS · 316 W | 8.1K / 9.4K / 10.1K / 9.8K | 122 / 119 / 106 / 103 | 324 / 248 / 159 / 223 |
 
-Temps are core / hotspot / VRAM junction. Idle = no engine loaded, after temps settle. Load = mean over prefill + decode, single card, spec off (a layout name in brackets: the card has no single-card mode, so its share of that multi-GPU run).
+Temps are core / hotspot / VRAM junction. Idle = no engine loaded, after temps settle. Load = mean over prefill + decode, single card, spec off (a layout name in brackets: the card has no single-card mode, so its share of that multi-GPU run; (gpu-burn): no inference run, gpu-burn steady temps instead).
 gpu-burn FP32 = steady SGEMM throughput and power over the last 60 s of a 5 min run, card alone (FP32 CUDA cores, not tensor cores; every card ran at its power limit).
 Throughput is at 4K / 16K / 64K / 128K context, single card. PCIe H2D = pinned host→GPU copy, 1 GiB.
 Full rows: [results/cards.csv](results/cards.csv).

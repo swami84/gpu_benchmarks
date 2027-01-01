@@ -1,0 +1,43 @@
+{
+  "timestamp": "2027-01-01T11:06:20",
+  "hostname": "swami-desktop",
+  "kernel": "6.8.0-163-generic",
+  "cpu_model": "AMD EPYC 7C13 64-Core Processor",
+  "cpu_cores": 64,
+  "cpu_threads": 128,
+  "ram_total_gib": 503.5,
+  "backend": "basalt-turing-tp2",
+  "engine": "basalt-turing TP2",
+  "basalt_version": "2a10e5080",
+  "model": "Qwen4-35B-A3B UD-IQ4_NL (Q8_0 PLE)",
+  "gpus": [
+    {
+      "index": 1,
+      "name": "NVIDIA GeForce RTX 2080 Ti",
+      "uuid": "GPU-95a4ec44-df20-bdcb-e9a7-03b1d9a25454",
+      "pci_bus_id": "00000000:81:00.0",
+      "vram_total_mib": 22528,
+      "vram_used_idle_mib": 2778,
+      "vbios": "90.02.17.00.64",
+      "pcie_gen_max": 3,
+      "pcie_width_max": 16,
+      "power_limit_w": 250.0,
+      "sm_clock_max_mhz": 2100,
+      "mem_clock_max_mhz": 7000,
+      "display_active": true,
+      "compute_capability": "7.5",
+      "driver": "580.196.11",
+      "card_id": "RTX2080Ti-22G_95a4ec44"
+    }
+  ],
+  "combo": "3x_RTX2080Ti-22G",
+  "card_id": "RTX2080Ti-22G_95a4ec44",
+  "uuid": "GPU-95a4ec44-df20-bdcb-e9a7-03b1d9a25454",
+  "session_combo": "3x_RTX2080Ti-22G",
+  "session_gpu_index": 1,
+  "session_cards": [
+    "RTX2080Ti-22G_80b16acb",
+    "RTX2080Ti-22G_95a4ec44",
+    "RTX2080Ti-22G_7ab2a0c6"
+  ]
+}

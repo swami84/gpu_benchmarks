@@ -1,0 +1,2 @@
+gpu,settle_s,sample_s,temp_core_c_mean,temp_core_c_min,temp_core_c_max,temp_hotspot_c_mean,temp_hotspot_c_min,temp_hotspot_c_max,power_w_mean,power_w_min,power_w_max,fan_pct_mean,fan_pct_min,fan_pct_max,vram_used_mib_mean,vram_used_mib_min,vram_used_mib_max,sm_clock_mhz_mean,sm_clock_mhz_min,sm_clock_mhz_max,mem_clock_mhz_mean,mem_clock_mhz_min,mem_clock_mhz_max,pcie_gen_mean,pcie_gen_min,pcie_gen_max,util_gpu_pct_mean,util_gpu_pct_min,util_gpu_pct_max
+0,180.0,60,24.0,24,24,37.0,37,37,6.0,5.039,6.933,19.1,19,20,534.0,534,534,300.0,300,300,405.0,405,405,1.0,1,1,0.0,0,0

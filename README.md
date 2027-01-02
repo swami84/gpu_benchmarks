@@ -25,6 +25,8 @@ NVIDIA driver 580 (CUDA 13.0) · all cards on PCIe 4.0 x16 CPU lanes
 |---|---|---|---|---|---|---|---|---|---|---|
 | [GeForce RTX 2080 Ti](results/cards/RTX2080Ti-22G_2d0afe38) | `…f03c11` | 2026-12-30 | 22 GB | Gen3 x16 · 13.1 GB/s | 24 / 37 / – | 56 / 70 / – (2gpu-tp2) | 13.1 TFLOPS · 244 W | – | – | – |
 | [GeForce RTX 2080 Ti](results/cards/RTX2080Ti-22G_364c280d) | `…2a3af0` | 2027-01-01 | 22 GB | – | 33 / 48 / – | 62 / 77 / – (gpu-burn) | 10.0 TFLOPS · 239 W | – | – | – |
+| [GeForce RTX 2080 Ti](results/cards/RTX2080Ti-22G_4445b140) | `…205156` | 2027-01-02 | 22 GB | – | 33 / 46 / – | 73 / 88 / – (gpu-burn) | 11.1 TFLOPS · 242 W | – | – | – |
+| [GeForce RTX 2080 Ti](results/cards/RTX2080Ti-22G_4a9b9184) | `…3dbe4e` | 2027-01-02 | 22 GB | – | 24 / 37 / – | 63 / 76 / – (gpu-burn) | 12.8 TFLOPS · 246 W | – | – | – |
 | [GeForce RTX 2080 Ti](results/cards/RTX2080Ti-22G_75b04181) | `…e81ec2` | 2027-01-01 | 22 GB | – | 27 / 41 / – | 66 / 81 / – (gpu-burn) | 12.9 TFLOPS · 245 W | – | – | – |
 | [GeForce RTX 2080 Ti](results/cards/RTX2080Ti-22G_765a4ad3) | `…cd5fbe` | 2026-12-30 | 22 GB | Gen3 x16 · 13.1 GB/s | 37 / 50 / – | 65 / 80 / – (2gpu-tp2) | 10.3 TFLOPS · 243 W | – | – | – |
 | [GeForce RTX 2080 Ti](results/cards/RTX2080Ti-22G_7ab2a0c6) | `…6b016a` | 2027-01-01 | 22 GB | – | 29 / 46 / – | 66 / 86 / – (gpu-burn) | 12.8 TFLOPS · 242 W | – | – | – |
